@@ -233,15 +233,75 @@ Start by logging dry-run output for several runs:
 cargo broom --dry-run --format json ~/GitHub
 ```
 
-After reviewing the policy, an explicit conservative command is suitable for cron
-or launchd:
+After reviewing the policy, an explicit command is suitable for cron or launchd:
 
 ```bash
-cargo broom --yes --coarse-only --keep-days 14 --keep-size 50MB ~/GitHub
+cargo broom --yes --keep-days 14 --keep-size 50MB \
+  --clean-incremental --clean-doc --history --color never ~/GitHub
 ```
 
-The included `de.casoon.cargo-broom.plist` is a machine-specific example. Adjust
-its executable, root, and log paths before loading it.
+`--clean-incremental` and `--clean-doc` matter more than they look. Level A only
+removes a target directory once nothing inside it has been touched for
+`keep_days`, and background tooling defeats that: rust-analyzer runs `cargo check`
+whenever a project is open in an editor, which refreshes `deps/`, `*.d` and
+`incremental/` continuously. A project you work on regularly therefore never
+passes the age gate, however large its target grows — and without a fine-cleaning
+flag the run falls through to `Skipped` and reclaims nothing at all. The two cache
+directories are the safest thing in the tree to delete; Cargo regenerates both on
+demand. See [#4](https://github.com/casoon/broom/issues/4) and
+[#5](https://github.com/casoon/broom/issues/5).
+
+Leave `--experimental-fine` out of an unattended job. Fingerprint pruning is
+marked experimental and belongs in a reviewed dry run first.
+
+`--color never` keeps ANSI escapes out of the log file, and `--history` records
+each target's size in `~/.local/state/cargo-broom/history.jsonl` so growth is
+visible across runs.
+
+### Interval
+
+Every two days suits a machine with many active Rust checkouts better than a
+weekly job. Incremental caches regrow within hours of a build, so a longer
+interval mostly means carrying more of them for longer, at no benefit — the run
+itself is cheap.
+
+On macOS, prefer `StartCalendarInterval` on odd days of the month over
+`StartInterval`:
+
+```xml
+<key>StartCalendarInterval</key>
+<array>
+    <dict><key>Day</key><integer>1</integer><key>Hour</key><integer>3</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Day</key><integer>3</integer><key>Hour</key><integer>3</integer><key>Minute</key><integer>0</integer></dict>
+    <!-- 5, 7, 9, … 29 -->
+</array>
+```
+
+`StartInterval` with `172800` is exactly 48 hours, but its timer restarts on every
+reboot and login, so on a machine that restarts often the job may never fire. Odd
+days of the month survive reboots and keep a fixed time of day. The trade-off is
+the month boundary: the 29th to the 1st is two or three days instead of two.
+
+Pair it with `LowPriorityIO` and `Nice`, since the scan walks every target
+directory under the root:
+
+```xml
+<key>LowPriorityIO</key>
+<true/>
+<key>Nice</key>
+<integer>10</integer>
+```
+
+On Linux, a systemd timer with `OnCalendar=*-*-1/2 03:00:00` and
+`Persistent=true` gives the same behaviour, including catch-up after downtime.
+
+The included `de.casoon.cargo-broom.plist` implements the above and is otherwise
+machine-specific. Adjust its executable, root, and log paths before loading it:
+
+```bash
+cp de.casoon.cargo-broom.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/de.casoon.cargo-broom.plist
+```
 
 ## CI build caches
 
