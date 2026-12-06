@@ -231,6 +231,19 @@ pub fn run_broom(opts: BroomRunnerOptions, out: &mut dyn Write) -> Result<()> {
     let total_scanned = targets.len();
     let fine_requested =
         opts.experimental_fine || opts.tests_only || opts.clean_incremental || opts.clean_doc;
+    // Without any fine-cleaning flag, a target that fails only Level A's age gate but
+    // exceeds `--keep-size` still has `incremental/` and `doc/` cleaned: both are caches
+    // Cargo regenerates on demand. Fingerprint pruning stays behind --experimental-fine.
+    let cache_fallback_opts = LevelBOptions {
+        clean_incremental: true,
+        clean_doc: true,
+        ..level_b_opts.clone()
+    };
+    let fine_opts = if fine_requested {
+        &level_b_opts
+    } else {
+        &cache_fallback_opts
+    };
     let mut candidates = Vec::new();
     let mut skipped_count = 0;
     let mut results = Vec::new();
@@ -247,7 +260,13 @@ pub fn run_broom(opts: BroomRunnerOptions, out: &mut dyn Write) -> Result<()> {
         let verdict = evaluate_coarse(&target, &level_a_opts);
         let proposed_level = if !opts.fine_only && verdict == CoarseVerdict::Eligible {
             CleaningLevel::Coarse
-        } else if !opts.coarse_only && fine_requested {
+        } else if !opts.coarse_only
+            && (fine_requested
+                || (matches!(verdict, CoarseVerdict::TooRecent { .. })
+                    && opts
+                        .keep_size_bytes
+                        .is_some_and(|keep| target.size_bytes >= keep)))
+        {
             CleaningLevel::Fine
         } else {
             CleaningLevel::Skipped
@@ -255,7 +274,7 @@ pub fn run_broom(opts: BroomRunnerOptions, out: &mut dyn Write) -> Result<()> {
 
         let reclaimable_bytes = match proposed_level {
             CleaningLevel::Coarse => target.size_bytes,
-            CleaningLevel::Fine => clean_fine(&target, &level_b_opts, true)
+            CleaningLevel::Fine => clean_fine(&target, fine_opts, true)
                 .map(|summary| summary.reclaimed_bytes)
                 .unwrap_or(0),
             CleaningLevel::Skipped => 0,
@@ -359,7 +378,7 @@ pub fn run_broom(opts: BroomRunnerOptions, out: &mut dyn Write) -> Result<()> {
                     });
                 }
             },
-            CleaningLevel::Fine => match clean_fine(&target, &level_b_opts, opts.dry_run) {
+            CleaningLevel::Fine => match clean_fine(&target, fine_opts, opts.dry_run) {
                 Ok(summary) => {
                     if summary.unsupported_fingerprint_data {
                         error_count += 1;

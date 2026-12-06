@@ -72,6 +72,7 @@ use `--dry-run` before enabling an automated job.
 | Mode | Selection | What it removes |
 | --- | --- | --- |
 | Default / Level A | Target is at least `--keep-days` old and, when supplied, at least `--keep-size` large | Complete standard local `target/` |
+| Default cache fallback | Target fails only the age gate but is at least `--keep-size` large (needs `--keep-size`; not with `--coarse-only`) | `target/*/incremental` and `target/doc` |
 | `--coarse-only` | Same policy as Level A; fine operations are rejected | Complete standard local `target/` |
 | `--clean-incremental` | Targets not selected for Level A | `target/*/incremental` caches |
 | `--clean-doc` | Targets not selected for Level A | Generated `target/doc` output |
@@ -240,16 +241,15 @@ cargo broom --yes --keep-days 14 --keep-size 50MB \
   --clean-incremental --clean-doc --history --color never ~/GitHub
 ```
 
-`--clean-incremental` and `--clean-doc` matter more than they look. Level A only
-removes a target directory once nothing inside it has been touched for
-`keep_days`, and background tooling defeats that: rust-analyzer runs `cargo check`
-whenever a project is open in an editor, which refreshes `deps/`, `*.d` and
-`incremental/` continuously. A project you work on regularly therefore never
-passes the age gate, however large its target grows — and without a fine-cleaning
-flag the run falls through to `Skipped` and reclaims nothing at all. The two cache
-directories are the safest thing in the tree to delete; Cargo regenerates both on
-demand. See [#4](https://github.com/casoon/broom/issues/4) and
-[#5](https://github.com/casoon/broom/issues/5).
+Level A only removes a target directory once nothing inside it has been touched
+for `keep_days`, and background tooling defeats that: rust-analyzer runs
+`cargo check` whenever a project is open in an editor, which refreshes `deps/`,
+`*.d` and `incremental/` continuously. When a target fails only the age gate but is
+at least `--keep-size` large, `cargo-broom` therefore falls back to cleaning its
+`incremental/` and `doc/` directories, which Cargo regenerates on demand. Without
+`--keep-size` there is no fallback; pass `--clean-incremental` and `--clean-doc` to
+clean those directories for every target not selected for Level A. Targets that are
+left alone are listed under "Skipped" with their size and the reason.
 
 Leave `--experimental-fine` out of an unattended job. Fingerprint pruning is
 marked experimental and belongs in a reviewed dry run first.

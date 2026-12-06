@@ -841,3 +841,70 @@ fn rerun_command_quotes_unusual_paths_and_patterns() {
         "cargo broom -y --skip 'node modules' '/tmp/my projects'"
     );
 }
+
+fn workspace_with_caches(name: &str) -> PathBuf {
+    let ws = create_temp_workspace(name);
+    let debug_dir = ws.join("target").join("debug");
+    fs::create_dir_all(debug_dir.join("incremental")).unwrap();
+    fs::create_dir_all(ws.join("target").join("doc")).unwrap();
+    fs::write(
+        debug_dir.join("incremental").join("cache.bin"),
+        vec![0u8; 4096],
+    )
+    .unwrap();
+    fs::write(
+        ws.join("target").join("doc").join("index.html"),
+        vec![0u8; 4096],
+    )
+    .unwrap();
+    ws
+}
+
+/// A target that fails only the age gate but exceeds `--keep-size` loses its
+/// `incremental/` and `doc/` caches by default, and nothing else.
+#[test]
+fn default_run_falls_back_to_incremental_and_doc_when_size_exceeded() {
+    isolate_env();
+    let ws = workspace_with_caches("fallback_caches");
+    let mut opts = dry_run_opts(ws.clone(), OutputFormat::Json);
+    opts.dry_run = false;
+    opts.auto_confirm = true;
+    opts.keep_size_bytes = Some(1024);
+
+    let mut out = Vec::new();
+    run_broom(opts, &mut out).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out).unwrap();
+
+    assert_eq!(json["fine_cleaned_count"], 1, "{json}");
+    assert!(json["total_reclaimed_bytes"].as_u64().unwrap() >= 8192);
+    assert!(!ws.join("target/debug/incremental").exists());
+    assert!(!ws.join("target/doc").exists());
+    assert!(ws.join("target/debug/deps").exists(), "deps must stay");
+    assert!(ws.join("target/debug/.fingerprint").exists());
+
+    let _ = fs::remove_dir_all(ws);
+}
+
+#[test]
+fn no_cache_fallback_without_keep_size_below_it_or_with_coarse_only() {
+    isolate_env();
+    for (label, keep_size, coarse_only) in [
+        ("none", None, false),
+        ("above", Some(u64::MAX), false),
+        ("coarse_only", Some(1), true),
+    ] {
+        let ws = workspace_with_caches(&format!("no_fallback_{label}"));
+        let mut opts = dry_run_opts(ws.clone(), OutputFormat::Json);
+        opts.dry_run = false;
+        opts.auto_confirm = true;
+        opts.keep_size_bytes = keep_size;
+        opts.coarse_only = coarse_only;
+
+        let mut out = Vec::new();
+        run_broom(opts, &mut out).unwrap();
+        assert!(ws.join("target/debug/incremental").exists(), "{label}");
+        assert!(ws.join("target/doc").exists(), "{label}");
+
+        let _ = fs::remove_dir_all(ws);
+    }
+}

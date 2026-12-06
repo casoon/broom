@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Cleaning:** a target that fails only Level A's age gate but is at least `--keep-size`
+  large now has its `incremental/` and `doc/` caches cleaned by default (not with
+  `--coarse-only`, and only when `--keep-size` is set). Fingerprint pruning stays behind
+  `--experimental-fine`.
 - **Report:** targets that were scanned but left alone are listed under "Skipped" with
   their size and the reason (newer than `--keep-days`, below `--keep-size`, shared or
   overridden target, build in progress). The JSON report gains `skipped_bytes`.
