@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use discover::{DiscoverOptions, discover_targets, is_build_running};
 use history::{HistoryEntry, HistoryTrend};
 use interactive::{CandidateTarget, prompt_interactive_selection};
-use level_a::{LevelAOptions, clean_coarse, should_clean_coarse};
+use level_a::{CoarseVerdict, LevelAOptions, clean_coarse, evaluate_coarse};
 use level_b::{LevelBOptions, clean_fine};
 use report::{
     BroomReportSummary, CleaningLevel, OutputFormat, ProjectActionResult, format_bytes,
@@ -112,6 +112,21 @@ fn record_history_at(
     })
 }
 
+/// A result for a target that was scanned but left alone, with the reason why.
+fn skipped_result(target: &discover::ProjectTarget, reason: &str) -> ProjectActionResult {
+    ProjectActionResult {
+        project_name: target.project_name.clone(),
+        project_path: target.project_path.clone(),
+        target_path: target.target_path.clone(),
+        level: CleaningLevel::Skipped,
+        original_size_bytes: target.size_bytes,
+        reclaimed_bytes: 0,
+        details: format!("Skipped: {reason}"),
+        fingerprint_summary: None,
+        error: None,
+    }
+}
+
 pub fn run_broom(opts: BroomRunnerOptions, out: &mut dyn Write) -> Result<()> {
     if !opts.dry_run && !opts.interactive && !opts.auto_confirm {
         anyhow::bail!("refusing to delete without --dry-run, --interactive, or --yes");
@@ -167,21 +182,12 @@ pub fn run_broom(opts: BroomRunnerOptions, out: &mut dyn Write) -> Result<()> {
             // pruning files under it now could corrupt the in-progress build. Skip it
             // outright rather than racing it, and say why instead of a silent no-op.
             skipped_count += 1;
-            results.push(ProjectActionResult {
-                project_name: target.project_name.clone(),
-                project_path: target.project_path.clone(),
-                target_path: target.target_path.clone(),
-                level: CleaningLevel::Skipped,
-                original_size_bytes: target.size_bytes,
-                reclaimed_bytes: 0,
-                details: "Build in progress, skipped".to_string(),
-                fingerprint_summary: None,
-                error: None,
-            });
+            results.push(skipped_result(&target, "build in progress"));
             continue;
         }
 
-        let proposed_level = if !opts.fine_only && should_clean_coarse(&target, &level_a_opts) {
+        let verdict = evaluate_coarse(&target, &level_a_opts);
+        let proposed_level = if !opts.fine_only && verdict == CoarseVerdict::Eligible {
             CleaningLevel::Coarse
         } else if !opts.coarse_only && fine_requested {
             CleaningLevel::Fine
@@ -199,6 +205,14 @@ pub fn run_broom(opts: BroomRunnerOptions, out: &mut dyn Write) -> Result<()> {
 
         if proposed_level == CleaningLevel::Skipped {
             skipped_count += 1;
+            let reason = if opts.fine_only {
+                "coarse cleaning disabled by --fine-only".to_string()
+            } else {
+                verdict
+                    .skip_reason()
+                    .unwrap_or_else(|| "no cleaning level applies".to_string())
+            };
+            results.push(skipped_result(&target, &reason));
         } else {
             candidates.push(CandidateTarget {
                 target,
@@ -209,6 +223,7 @@ pub fn run_broom(opts: BroomRunnerOptions, out: &mut dyn Write) -> Result<()> {
     }
 
     let candidate_count = candidates.len();
+    let all_candidate_targets: Vec<_> = candidates.iter().map(|c| c.target.clone()).collect();
     let selected_candidates = if opts.interactive {
         prompt_interactive_selection(candidates)?
     } else {
@@ -216,6 +231,17 @@ pub fn run_broom(opts: BroomRunnerOptions, out: &mut dyn Write) -> Result<()> {
     };
 
     skipped_count += candidate_count.saturating_sub(selected_candidates.len());
+    if selected_candidates.len() < candidate_count {
+        let selected_paths: std::collections::HashSet<_> = selected_candidates
+            .iter()
+            .map(|c| c.target.target_path.clone())
+            .collect();
+        for target in &all_candidate_targets {
+            if !selected_paths.contains(&target.target_path) {
+                results.push(skipped_result(target, "not selected"));
+            }
+        }
+    }
     let mut coarse_count = 0;
     let mut fine_count = 0;
     let mut error_count = 0;
@@ -341,6 +367,12 @@ pub fn run_broom(opts: BroomRunnerOptions, out: &mut dyn Write) -> Result<()> {
         None
     };
 
+    let skipped_bytes = results
+        .iter()
+        .filter(|r| r.level == CleaningLevel::Skipped)
+        .map(|r| r.original_size_bytes)
+        .sum();
+
     let report_summary = BroomReportSummary {
         root_path: opts.root_path,
         dry_run: opts.dry_run,
@@ -348,6 +380,7 @@ pub fn run_broom(opts: BroomRunnerOptions, out: &mut dyn Write) -> Result<()> {
         coarse_cleaned_count: coarse_count,
         fine_cleaned_count: fine_count,
         skipped_count,
+        skipped_bytes,
         error_count,
         total_reclaimed_bytes: total_reclaimed,
         history_trend,

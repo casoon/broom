@@ -57,6 +57,8 @@ pub struct BroomReportSummary {
     pub coarse_cleaned_count: usize,
     pub fine_cleaned_count: usize,
     pub skipped_count: usize,
+    /// Combined size of all skipped targets: what was scanned but left alone
+    pub skipped_bytes: u64,
     pub error_count: usize,
     pub total_reclaimed_bytes: u64,
     pub history_trend: Option<HistoryTrend>,
@@ -173,6 +175,44 @@ fn render_tty_report(
             let finding = Finding::new(
                 Tone::Info,
                 format!("{} — {}", details, format_bytes(res.reclaimed_bytes)),
+            )
+            .with_location(Location::Artifact(res.target_path.clone()));
+            group = group.add_finding(finding);
+        }
+        report = report.add_group(group);
+    }
+
+    // Group C: targets that were scanned but left alone, with the reason why. Without
+    // this a run that cleans nothing looks identical to one over an already-clean tree.
+    let skipped_results: Vec<_> = summary
+        .results
+        .iter()
+        .filter(|r| r.level == CleaningLevel::Skipped)
+        .collect();
+    if !skipped_results.is_empty() {
+        let mut group = FindingGroup::new(format!(
+            "Skipped ({} {}, {})",
+            skipped_results.len(),
+            if skipped_results.len() == 1 {
+                "target"
+            } else {
+                "targets"
+            },
+            format_bytes(summary.skipped_bytes)
+        ));
+        for res in skipped_results {
+            let reason = res
+                .details
+                .strip_prefix("Skipped: ")
+                .unwrap_or(&res.details);
+            let finding = Finding::new(
+                Tone::Warning,
+                format!(
+                    "{} ({}) — {}",
+                    res.project_name,
+                    format_bytes(res.original_size_bytes),
+                    reason
+                ),
             )
             .with_location(Location::Artifact(res.target_path.clone()));
             group = group.add_finding(finding);

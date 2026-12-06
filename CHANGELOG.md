@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Report:** targets that were scanned but left alone are listed under "Skipped" with
+  their size and the reason (newer than `--keep-days`, below `--keep-size`, shared or
+  overridden target, build in progress). The JSON report gains `skipped_bytes`.
 - `--details` lists every entry of a report group. Reports show the first three
   entries per group and pointed to `--details` for the rest, but the option did not
   exist.

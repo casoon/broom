@@ -749,3 +749,61 @@ fn cli_details_shows_every_finding() {
 
     let _ = fs::remove_dir_all(&parent);
 }
+
+fn dry_run_opts(root: PathBuf, format: OutputFormat) -> BroomRunnerOptions {
+    BroomRunnerOptions {
+        root_path: root,
+        dry_run: true,
+        interactive: false,
+        auto_confirm: false,
+        keep_days: 14,
+        keep_size_bytes: None,
+        experimental_fine: false,
+        fine_only: false,
+        coarse_only: false,
+        toolchains: Vec::new(),
+        installed: false,
+        tests_only: false,
+        clean_incremental: false,
+        clean_doc: false,
+        trash: false,
+        history: false,
+        hidden: false,
+        skip: Vec::new(),
+        ignore: Vec::new(),
+        output_format: format,
+        color_mode: ColorMode::Never,
+        details: false,
+    }
+}
+
+/// A run that cleans nothing must say what it left alone and why, instead of looking
+/// like a run over an already-clean tree.
+#[test]
+fn skipped_targets_are_reported_with_reason_and_size() {
+    isolate_env();
+    let ws = create_temp_workspace("skipped_report");
+
+    let mut json = Vec::new();
+    run_broom(dry_run_opts(ws.clone(), OutputFormat::Json), &mut json).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(json["skipped_count"], 1);
+    assert!(json["skipped_bytes"].as_u64().unwrap() > 0);
+    let result = &json["results"][0];
+    assert_eq!(result["level"], "Skipped");
+    assert!(
+        result["details"]
+            .as_str()
+            .unwrap()
+            .contains("newer than keep-days"),
+        "{result}"
+    );
+
+    let mut tty = Vec::new();
+    run_broom(dry_run_opts(ws.clone(), OutputFormat::Tty), &mut tty).unwrap();
+    let tty = String::from_utf8(tty).unwrap();
+    assert!(tty.contains("Skipped (1 target,"), "{tty}");
+    assert!(tty.contains("newer than keep-days"), "{tty}");
+
+    let _ = fs::remove_dir_all(ws);
+}

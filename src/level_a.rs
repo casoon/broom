@@ -18,26 +18,68 @@ impl Default for LevelAOptions {
     }
 }
 
-/// Evaluates whether a target directory should undergo Level A (coarse / full target removal).
-pub fn should_clean_coarse(target: &ProjectTarget, options: &LevelAOptions) -> bool {
-    if !is_safe_local_target(target) {
-        return false;
+/// Why Level A did or did not select a target for a full `target/` removal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CoarseVerdict {
+    /// Old enough and large enough: eligible for coarse cleaning.
+    Eligible,
+    /// Shared, overridden, symlinked or non-standard target directory: never removed
+    /// as a whole, regardless of age or size.
+    Protected(&'static str),
+    /// Newer than `keep_days`; `idle_days` is the time since the last activity.
+    TooRecent { idle_days: u64 },
+    /// Older than `keep_days`, but smaller than `keep_size`.
+    BelowKeepSize { size_bytes: u64, keep_bytes: u64 },
+}
+
+impl CoarseVerdict {
+    /// Human-readable reason for not cleaning (`None` when eligible).
+    pub fn skip_reason(&self) -> Option<String> {
+        match self {
+            CoarseVerdict::Eligible => None,
+            CoarseVerdict::Protected(why) => Some((*why).to_string()),
+            CoarseVerdict::TooRecent { idle_days } => Some(format!(
+                "newer than keep-days (last activity {idle_days}d ago)"
+            )),
+            CoarseVerdict::BelowKeepSize {
+                size_bytes,
+                keep_bytes,
+            } => Some(format!(
+                "below keep-size ({} < {})",
+                crate::report::format_bytes(*size_bytes),
+                crate::report::format_bytes(*keep_bytes)
+            )),
+        }
+    }
+}
+
+/// Evaluates a target for Level A (coarse / full target removal) and says why not.
+pub fn evaluate_coarse(target: &ProjectTarget, options: &LevelAOptions) -> CoarseVerdict {
+    if let Some(why) = protected_reason(target) {
+        return CoarseVerdict::Protected(why);
     }
 
-    let now = SystemTime::now();
     let age_limit = Duration::from_secs(options.keep_days * 86400);
+    let idle = SystemTime::now().duration_since(target.last_modified);
+    // A timestamp in the future counts as fresh.
+    if !matches!(idle, Ok(elapsed) if elapsed >= age_limit) {
+        return CoarseVerdict::TooRecent {
+            idle_days: idle.map(|d| d.as_secs() / 86400).unwrap_or(0),
+        };
+    }
 
-    let is_older_than_limit = match now.duration_since(target.last_modified) {
-        Ok(elapsed) => elapsed >= age_limit,
-        Err(_) => false,
-    };
+    match options.keep_size_bytes {
+        Some(keep_bytes) if target.size_bytes < keep_bytes => CoarseVerdict::BelowKeepSize {
+            size_bytes: target.size_bytes,
+            keep_bytes,
+        },
+        _ => CoarseVerdict::Eligible,
+    }
+}
 
-    let exceeds_size_limit = match options.keep_size_bytes {
-        Some(limit) => target.size_bytes >= limit,
-        None => true,
-    };
-
-    is_older_than_limit && exceeds_size_limit
+/// Evaluates whether a target directory should undergo Level A (coarse / full target removal).
+pub fn should_clean_coarse(target: &ProjectTarget, options: &LevelAOptions) -> bool {
+    evaluate_coarse(target, options) == CoarseVerdict::Eligible
 }
 
 /// Performs Coarse Clean (Level A) by removing the whole target directory: permanently
@@ -78,19 +120,29 @@ pub fn clean_coarse(target: &ProjectTarget, dry_run: bool, use_trash: bool) -> R
 }
 
 fn is_safe_local_target(target: &ProjectTarget) -> bool {
-    if target.owner_count != 1 || target.has_target_override {
-        return false;
+    protected_reason(target).is_none()
+}
+
+/// Why this target may never be removed as a whole, or `None` if it is a plain
+/// `<project>/target` directory owned by a single project.
+fn protected_reason(target: &ProjectTarget) -> Option<&'static str> {
+    if target.owner_count != 1 {
+        return Some("shared target directory");
+    }
+    if target.has_target_override {
+        return Some("target directory override");
     }
 
     let expected = normalize_path(target.project_path.join("target"));
     let actual = normalize_path(target.target_path.clone());
     if actual != expected {
-        return false;
+        return Some("non-standard target location");
     }
 
-    std::fs::symlink_metadata(&target.target_path)
-        .map(|metadata| !metadata.file_type().is_symlink())
-        .unwrap_or(true)
+    match std::fs::symlink_metadata(&target.target_path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => Some("target is a symlink"),
+        _ => None,
+    }
 }
 
 fn normalize_path(path: PathBuf) -> PathBuf {
@@ -149,6 +201,34 @@ mod tests {
             keep_size_bytes: Some(50_000_000),
         };
         assert!(!should_clean_coarse(&target, &options));
+    }
+
+    #[test]
+    fn evaluate_coarse_reports_why_a_target_is_skipped() {
+        let options = LevelAOptions {
+            keep_days: 14,
+            keep_size_bytes: Some(50_000_000),
+        };
+
+        let recent = evaluate_coarse(&target_with(1, 3, 100_000_000), &options);
+        assert_eq!(recent, CoarseVerdict::TooRecent { idle_days: 3 });
+        assert_eq!(
+            recent.skip_reason().unwrap(),
+            "newer than keep-days (last activity 3d ago)"
+        );
+
+        let small = evaluate_coarse(&target_with(1, 30, 1_048_576), &options);
+        assert!(matches!(small, CoarseVerdict::BelowKeepSize { .. }));
+        assert_eq!(
+            small.skip_reason().unwrap(),
+            "below keep-size (1.00 MiB < 47.68 MiB)"
+        );
+
+        let shared = evaluate_coarse(&target_with(3, 999, 100_000_000), &options);
+        assert_eq!(shared.skip_reason().unwrap(), "shared target directory");
+
+        let eligible = evaluate_coarse(&target_with(1, 30, 100_000_000), &options);
+        assert_eq!(eligible.skip_reason(), None);
     }
 
     #[test]
