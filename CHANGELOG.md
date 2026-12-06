@@ -21,6 +21,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Cleaning:** the age gate ignores files that tooling rewrites on every `cargo`
+  invocation (`*.d`, `.cargo-lock`, `.rustc_info.json`, `CACHEDIR.TAG`) and directory
+  timestamps, so rust-analyzer's background checks no longer protect an idle target.
+  Freshness is still judged per target, not per profile.
 - **Report:** the suggested command after a dry run repeats the options that produced
   the reported figure (`--clean-incremental`, `--keep-days`, `--trash`, …) and the scanned
   path, instead of a fixed `cargo broom -y`. The JSON report gains `rerun_command`.

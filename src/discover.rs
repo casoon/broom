@@ -16,7 +16,8 @@ pub struct ProjectTarget {
     pub target_path: PathBuf,
     /// Size of target directory in bytes
     pub size_bytes: u64,
-    /// Latest modified timestamp within target directory or manifest
+    /// Last real build activity: newest file mtime in the target, ignoring background
+    /// tooling metadata (see `compute_directory_stats`)
     pub last_modified: SystemTime,
     /// Whether target directory location is overridden via .cargo/config.toml or CARGO_TARGET_DIR
     pub has_target_override: bool,
@@ -216,15 +217,33 @@ fn read_crate_name_from_manifest(manifest_path: &Path) -> Option<String> {
     None
 }
 
-/// Recursively computes directory size in bytes and finds the latest modified file time (mtime).
+/// Files that Cargo and editor tooling rewrite on every invocation, including the
+/// background `cargo check` runs of rust-analyzer: dep-info (`*.d`), the build lock,
+/// the cached `rustc -vV` output and the cache-dir marker. They say nothing about
+/// whether anyone is actually building here, so they must not keep a target "fresh".
+fn is_background_metadata(path: &Path) -> bool {
+    match path.file_name().and_then(|n| n.to_str()) {
+        Some(".cargo-lock" | ".rustc_info.json" | "CACHEDIR.TAG") => true,
+        Some(name) => name.ends_with(".d"),
+        None => false,
+    }
+}
+
+/// Recursively computes directory size in bytes and the target's last real activity: the
+/// newest mtime among its files, ignoring [background tooling metadata](is_background_metadata)
+/// and directory entries (a directory's mtime moves whenever any file inside is replaced).
+/// A directory without any other file falls back to its own mtime.
 pub fn compute_directory_stats(dir: &Path) -> (u64, SystemTime) {
     let mut total_size = 0u64;
     let mut latest_mtime = SystemTime::UNIX_EPOCH;
 
     for entry in WalkDir::new(dir).into_iter().filter_map(|e| e.ok()) {
-        if let Ok(metadata) = entry.metadata() {
-            if metadata.is_file() {
-                total_size += metadata.len();
+        if let Ok(metadata) = entry.metadata()
+            && metadata.is_file()
+        {
+            total_size += metadata.len();
+            if is_background_metadata(entry.path()) {
+                continue;
             }
             if let Ok(mtime) = metadata.modified()
                 && mtime > latest_mtime
@@ -290,6 +309,75 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn set_mtime(path: &Path, days_ago: u64) {
+        let time = SystemTime::now() - std::time::Duration::from_secs(days_ago * 86400);
+        filetime::set_file_mtime(path, filetime::FileTime::from_system_time(time)).unwrap();
+    }
+
+    fn age_days(mtime: SystemTime) -> u64 {
+        SystemTime::now().duration_since(mtime).unwrap().as_secs() / 86400
+    }
+
+    #[test]
+    fn background_metadata_does_not_refresh_a_target() {
+        let dir = unique_dir("freshness_metadata");
+        let deps = dir.join("debug").join("deps");
+        std::fs::create_dir_all(&deps).unwrap();
+        let artifact = deps.join("libfoo-1234.rlib");
+        std::fs::write(&artifact, b"rlib").unwrap();
+        set_mtime(&artifact, 30);
+        // Written by rust-analyzer's background `cargo check` just now.
+        for name in [".cargo-lock", ".rustc_info.json", "CACHEDIR.TAG"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        std::fs::write(dir.join("debug").join("foo.d"), b"x").unwrap();
+        std::fs::write(deps.join("foo-1234.d"), b"x").unwrap();
+        // Directory mtimes are fresh too, because files were just created in them.
+        set_mtime(&artifact, 30);
+
+        let (size, latest) = compute_directory_stats(&dir);
+        assert_eq!(age_days(latest), 30);
+        assert!(size >= 4 + 5, "metadata files still count towards the size");
+    }
+
+    #[test]
+    fn real_build_output_still_refreshes_a_target() {
+        let dir = unique_dir("freshness_real");
+        let old = dir.join("old.rlib");
+        let new = dir.join("new.rlib");
+        std::fs::write(&old, b"a").unwrap();
+        std::fs::write(&new, b"b").unwrap();
+        set_mtime(&old, 30);
+        set_mtime(&new, 1);
+
+        assert_eq!(age_days(compute_directory_stats(&dir).1), 1);
+    }
+
+    #[test]
+    fn target_with_only_metadata_falls_back_to_directory_mtime() {
+        let dir = unique_dir("freshness_only_metadata");
+        std::fs::write(dir.join(".cargo-lock"), b"").unwrap();
+        std::fs::write(dir.join("a.d"), b"x").unwrap();
+        set_mtime(&dir.join(".cargo-lock"), 40);
+        filetime::set_file_mtime(
+            &dir,
+            filetime::FileTime::from_system_time(
+                SystemTime::now() - std::time::Duration::from_secs(20 * 86400),
+            ),
+        )
+        .unwrap();
+
+        assert_eq!(age_days(compute_directory_stats(&dir).1), 20);
+    }
+
+    #[test]
+    fn empty_target_uses_its_directory_mtime() {
+        let dir = unique_dir("freshness_empty");
+        let (size, latest) = compute_directory_stats(&dir);
+        assert_eq!(size, 0);
+        assert_eq!(age_days(latest), 0);
     }
 
     #[test]

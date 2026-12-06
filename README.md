@@ -56,7 +56,12 @@ the project scan begins.
   `noatime`/`relatime` mounts (common on CI runners and some macOS setups), where it
   is not updated on every read or only coarsely, so recently-scanned-but-unused
   artifacts look falsely "recent". `mtime` is written on every actual Cargo build
-  and does not have this problem.
+  and does not have this problem. Files that tooling rewrites on every `cargo`
+  invocation, including rust-analyzer's background `cargo check` (`*.d` dep-info,
+  `.cargo-lock`, `.rustc_info.json`, `CACHEDIR.TAG`), are ignored, so they cannot
+  keep an otherwise idle target "fresh". Freshness is still judged per target
+  directory, not per profile: any real build output in `debug/` protects a stale
+  `release/` next to it.
 - A target directory currently locked by a running `cargo` process is skipped
   entirely, at both cleanup levels, instead of racing the build.
 - Filesystem deletion errors are reported and produce a failing exit status.
