@@ -6,7 +6,7 @@
     <string>de.casoon.cargo-broom</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/jseidel/.cargo/bin/cargo-broom</string>
+        <string>/Users/YOUR_USER/.cargo/bin/cargo-broom</string>
         <string>-y</string>
         <string>--keep-days</string>
         <string>14</string>
@@ -17,7 +17,7 @@
         <string>--history</string>
         <string>--color</string>
         <string>never</string>
-        <string>/Users/jseidel/GitHub</string>
+        <string>/Users/YOUR_USER/code</string>
     </array>
     <key>StartCalendarInterval</key>
     <array>
@@ -38,9 +38,9 @@
         <dict><key>Day</key><integer>29</integer><key>Hour</key><integer>3</integer><key>Minute</key><integer>0</integer></dict>
     </array>
     <key>StandardOutPath</key>
-    <string>/Users/jseidel/Library/Logs/cargo-broom.log</string>
+    <string>/Users/YOUR_USER/Library/Logs/cargo-broom.log</string>
     <key>StandardErrorPath</key>
-    <string>/Users/jseidel/Library/Logs/cargo-broom.log</string>
+    <string>/Users/YOUR_USER/Library/Logs/cargo-broom.log</string>
     <key>LowPriorityIO</key>
     <true/>
     <key>Nice</key>

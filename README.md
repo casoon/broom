@@ -322,11 +322,11 @@ directory under the root:
 On Linux, a systemd timer with `OnCalendar=*-*-1/2 03:00:00` and
 `Persistent=true` gives the same behaviour, including catch-up after downtime.
 
-The included `de.casoon.cargo-broom.plist` implements the above and is otherwise
-machine-specific. Adjust its executable, root, and log paths before loading it:
+The example `examples/de.casoon.cargo-broom.plist.example` implements the above.
+Replace every `YOUR_USER` (executable, scan root, log paths) before loading it:
 
 ```bash
-cp de.casoon.cargo-broom.plist ~/Library/LaunchAgents/
+cp examples/de.casoon.cargo-broom.plist.example ~/Library/LaunchAgents/de.casoon.cargo-broom.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/de.casoon.cargo-broom.plist
 ```
 

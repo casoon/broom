@@ -36,6 +36,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Packaging:** the launchd example no longer ships with a personal home directory; it
+  moved to `examples/de.casoon.cargo-broom.plist.example` with `YOUR_USER` placeholders
+  and is no longer part of the published crate.
+- **Output:** colour and progress output follow the real terminal, so piped or
+  redirected output stays plain even without `--color never`.
 - Projects sharing a target directory through a relative `target-dir` in
   `.cargo/config.toml` or a relative `CARGO_TARGET_DIR` were listed once per project,
   and `inspect` and `budget` counted the shared directory's size once per project.

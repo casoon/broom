@@ -70,6 +70,6 @@ launchd:
 cargo broom --yes --coarse-only --keep-days 14 --keep-size 50MB ~/code
 ```
 
-The repository contains `de.casoon.cargo-broom.plist`, a launchd example for one machine. Adjust
-its executable, root and log paths before loading it, and make sure `cargo` is on the `PATH` the
+The repository contains `examples/de.casoon.cargo-broom.plist.example`, a launchd example. Replace
+`YOUR_USER` in its executable, root and log paths before loading it, and make sure `cargo` is on the `PATH` the
 job runs with.
