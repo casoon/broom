@@ -19,12 +19,34 @@ size policies, dry runs, interactive selection, and machine-readable reports.
 
 ## Quick start
 
-Install from a checkout:
+Install a prebuilt binary (macOS, Linux; the installer verifies the SHA-256 checksum):
 
 ```bash
+curl -fsSL https://raw.githubusercontent.com/casoon/broom/main/install.sh | bash
+```
+
+It installs to `/usr/local/bin`, or `~/bin` if that is not writable; set
+`INSTALL_DIR` to choose another directory and `CARGO_BROOM_VERSION` (for example
+`v0.2.0`) to pin a release. Windows binaries are on the
+[releases page](https://github.com/casoon/broom/releases).
+
+Or build from source:
+
+```bash
+cargo install cargo-broom
+# or from a checkout
 git clone https://github.com/casoon/broom.git
 cd broom
 cargo install --path .
+```
+
+Official binaries come only from the GitHub releases of `casoon/broom`, built there
+by the release workflow, never on a developer machine. To verify a download by hand,
+check the hash and the signed build provenance:
+
+```bash
+shasum -a 256 -c cargo-broom-aarch64-apple-darwin.tar.gz.sha256
+gh attestation verify cargo-broom-aarch64-apple-darwin.tar.gz --repo casoon/broom
 ```
 
 Inspect first. Neither command modifies files:

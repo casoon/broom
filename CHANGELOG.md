@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Install:** prebuilt binaries for macOS (aarch64, x86_64), Linux (x86_64, aarch64,
+  static musl) and Windows (x86_64) are published with SHA-256 checksums and signed
+  build provenance when a `v*` tag is pushed. `install.sh` downloads the matching
+  binary, verifies its checksum and installs it to `/usr/local/bin` or `~/bin`.
 - **Cleaning:** a target that fails only Level A's age gate but is at least `--keep-size`
   large now has its `incremental/` and `doc/` caches cleaned by default (not with
   `--coarse-only`, and only when `--keep-size` is set). Fingerprint pruning stays behind
