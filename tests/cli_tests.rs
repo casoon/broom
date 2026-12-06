@@ -807,3 +807,37 @@ fn skipped_targets_are_reported_with_reason_and_size() {
 
     let _ = fs::remove_dir_all(ws);
 }
+
+/// The suggested command must carry the options that produced the reported figure,
+/// plus the scanned path, so running it reproduces the number printed above it.
+#[test]
+fn next_step_command_reproduces_active_flags_and_path() {
+    isolate_env();
+    let ws = create_temp_workspace("next_step_command");
+    let mut opts = dry_run_opts(ws.clone(), OutputFormat::Tty);
+    opts.keep_days = 0;
+    opts.keep_size_bytes = Some(1);
+    opts.clean_doc = true;
+    opts.trash = true;
+
+    let expected = format!(
+        "cargo broom -y --keep-days 0 --keep-size 1B --clean-doc --trash {}",
+        ws.display()
+    );
+    let mut out = Vec::new();
+    run_broom(opts, &mut out).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains(&expected), "{out}");
+
+    let _ = fs::remove_dir_all(ws);
+}
+
+#[test]
+fn rerun_command_quotes_unusual_paths_and_patterns() {
+    let mut opts = dry_run_opts(PathBuf::from("/tmp/my projects"), OutputFormat::Tty);
+    opts.skip = vec!["node modules".to_string()];
+    assert_eq!(
+        broom::rerun_command(&opts),
+        "cargo broom -y --skip 'node modules' '/tmp/my projects'"
+    );
+}

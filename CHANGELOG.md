@@ -17,6 +17,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Report:** the suggested command after a dry run repeats the options that produced
+  the reported figure (`--clean-incremental`, `--keep-days`, `--trash`, …) and the scanned
+  path, instead of a fixed `cargo broom -y`. The JSON report gains `rerun_command`.
 - The project site uses the current shared theme (0.23.2) and ends with a link to the quickstart.
 
 ### Fixed

@@ -59,6 +59,8 @@ pub struct BroomReportSummary {
     pub skipped_count: usize,
     /// Combined size of all skipped targets: what was scanned but left alone
     pub skipped_bytes: u64,
+    /// Confirmed command that reproduces this run's figures (flags and path included)
+    pub rerun_command: String,
     pub error_count: usize,
     pub total_reclaimed_bytes: u64,
     pub history_trend: Option<HistoryTrend>,
@@ -223,10 +225,10 @@ fn render_tty_report(
     // Next step recommendation
     if summary.dry_run && summary.total_reclaimed_bytes > 0 {
         let step = NextStep::new(format!(
-            "Run `cargo broom -y` to reclaim {}",
+            "Run the command below to reclaim {}",
             format_bytes(summary.total_reclaimed_bytes)
         ))
-        .with_command("cargo broom -y");
+        .with_command(summary.rerun_command.clone());
         report = report.add_next_step(step);
     }
 

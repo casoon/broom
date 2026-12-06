@@ -112,6 +112,64 @@ fn record_history_at(
     })
 }
 
+/// The confirmed command that reproduces this run's figures: every option that shaped
+/// the result plus the scanned path, with `--yes` in place of `--dry-run`/`--interactive`.
+pub fn rerun_command(opts: &BroomRunnerOptions) -> String {
+    let mut parts: Vec<String> = vec!["cargo".into(), "broom".into(), "-y".into()];
+    if opts.keep_days != 14 {
+        parts.push(format!("--keep-days {}", opts.keep_days));
+    }
+    if let Some(bytes) = opts.keep_size_bytes {
+        const MIB: u64 = 1024 * 1024;
+        parts.push(if bytes % MIB == 0 {
+            format!("--keep-size {}MB", bytes / MIB)
+        } else {
+            format!("--keep-size {bytes}B")
+        });
+    }
+    let flags = [
+        (opts.experimental_fine, "--experimental-fine"),
+        (opts.fine_only, "--fine-only"),
+        (opts.coarse_only, "--coarse-only"),
+        (opts.installed, "--installed"),
+        (opts.tests_only, "--tests-only"),
+        (opts.clean_incremental, "--clean-incremental"),
+        (opts.clean_doc, "--clean-doc"),
+        (opts.trash, "--trash"),
+        (opts.history, "--history"),
+        (opts.hidden, "--hidden"),
+    ];
+    parts.extend(
+        flags
+            .iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, f)| f.to_string()),
+    );
+    for (flag, values) in [
+        ("--toolchains", &opts.toolchains),
+        ("--skip", &opts.skip),
+        ("--ignore", &opts.ignore),
+    ] {
+        for value in values {
+            parts.push(format!("{flag} {}", shell_quote(value)));
+        }
+    }
+    parts.push(shell_quote(&opts.root_path.to_string_lossy()));
+    parts.join(" ")
+}
+
+fn shell_quote(value: &str) -> String {
+    let plain = !value.is_empty()
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+=:,@~".contains(c));
+    if plain {
+        value.to_string()
+    } else {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
+}
+
 /// A result for a target that was scanned but left alone, with the reason why.
 fn skipped_result(target: &discover::ProjectTarget, reason: &str) -> ProjectActionResult {
     ProjectActionResult {
@@ -373,14 +431,16 @@ pub fn run_broom(opts: BroomRunnerOptions, out: &mut dyn Write) -> Result<()> {
         .map(|r| r.original_size_bytes)
         .sum();
 
+    let rerun_command = rerun_command(&opts);
     let report_summary = BroomReportSummary {
-        root_path: opts.root_path,
+        root_path: opts.root_path.clone(),
         dry_run: opts.dry_run,
         total_projects_scanned: total_scanned,
         coarse_cleaned_count: coarse_count,
         fine_cleaned_count: fine_count,
         skipped_count,
         skipped_bytes,
+        rerun_command,
         error_count,
         total_reclaimed_bytes: total_reclaimed,
         history_trend,
@@ -454,5 +514,42 @@ mod history_wiring_tests {
         assert_eq!(trend.tracked_targets, 1);
         assert_eq!(trend.oldest_total_bytes, 100);
         assert_eq!(trend.current_total_bytes, 400);
+    }
+}
+
+#[cfg(test)]
+mod rerun_command_tests {
+    use super::*;
+
+    #[test]
+    fn keep_size_prints_whole_mebibytes_as_mb() {
+        let opts = BroomRunnerOptions {
+            root_path: PathBuf::from("."),
+            dry_run: true,
+            interactive: false,
+            auto_confirm: false,
+            keep_days: 14,
+            keep_size_bytes: Some(50 * 1024 * 1024),
+            experimental_fine: true,
+            fine_only: false,
+            coarse_only: false,
+            toolchains: Vec::new(),
+            installed: false,
+            tests_only: false,
+            clean_incremental: false,
+            clean_doc: false,
+            trash: false,
+            history: false,
+            hidden: false,
+            skip: Vec::new(),
+            ignore: Vec::new(),
+            output_format: OutputFormat::Tty,
+            color_mode: ColorMode::Never,
+            details: false,
+        };
+        assert_eq!(
+            rerun_command(&opts),
+            "cargo broom -y --keep-size 50MB --experimental-fine ."
+        );
     }
 }
