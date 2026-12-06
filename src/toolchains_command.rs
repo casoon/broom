@@ -30,7 +30,7 @@ pub fn run_toolchains(
 
     if !toolchains_dir.exists() {
         if output_format == OutputFormat::Tty {
-            let console = Console::new(color_mode, true);
+            let console = Console::stdout(color_mode);
             let report = Report::new("cargo-broom toolchains", Verdict::Skipped);
             writeln!(out, "{}", report.render(console))?;
         }
@@ -74,7 +74,7 @@ pub fn run_toolchains(
         return Ok(());
     }
 
-    let console = Console::new(color_mode, true);
+    let console = Console::stdout(color_mode);
     let title = console.paint(Tone::Title, "cargo-broom Toolchain Inspection");
     writeln!(out, "{}", title)?;
 

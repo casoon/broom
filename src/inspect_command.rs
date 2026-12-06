@@ -20,7 +20,7 @@ pub fn run_inspect(
         return Ok(());
     }
 
-    let console = Console::new(color_mode, true);
+    let console = Console::stdout(color_mode);
     let title = console.paint(
         Tone::Title,
         format!("cargo-broom Inspect — {}", root_path.display()),

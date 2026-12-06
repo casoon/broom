@@ -98,7 +98,7 @@ fn render_tty_report(
     details: bool,
     out: &mut dyn Write,
 ) -> Result<()> {
-    let console = Console::new(color_mode, true);
+    let console = Console::stdout(color_mode);
 
     let mode_str = if summary.dry_run { " (Dry Run)" } else { "" };
     let title = console.paint(Tone::Title, format!("cargo-broom Summary{}", mode_str));

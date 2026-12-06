@@ -87,7 +87,7 @@ pub fn run_doctor(
         report = report.add_group(group);
     }
 
-    let console = Console::new(color_mode, true);
+    let console = Console::stdout(color_mode);
     writeln!(out, "{}", report.render(console))?;
     Ok(())
 }

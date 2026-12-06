@@ -14,7 +14,7 @@ pub mod toolchains_command;
 
 use anyhow::Result;
 use runemark::{ColorMode, Console, ProgressMode, ProgressSink, TerminalProgress};
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 
 use discover::{DiscoverOptions, discover_targets, is_build_running};
@@ -221,13 +221,13 @@ pub fn run_broom(opts: BroomRunnerOptions, out: &mut dyn Write) -> Result<()> {
     let mut error_count = 0;
     let mut total_reclaimed = 0u64;
 
-    let is_tty = opts.output_format == OutputFormat::Tty;
+    let is_tty = opts.output_format == OutputFormat::Tty && std::io::stderr().is_terminal();
     let progress_mode = if is_tty {
         ProgressMode::Auto
     } else {
         ProgressMode::Never
     };
-    let console = Console::new(opts.color_mode, is_tty);
+    let console = Console::stderr(opts.color_mode);
     let progress = TerminalProgress::stderr(progress_mode, console, is_tty);
     progress.start(
         total_scanned as u64,

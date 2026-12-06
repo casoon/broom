@@ -36,7 +36,7 @@ pub fn run_registry(
 
     if !registry_dir.exists() {
         if output_format == OutputFormat::Tty {
-            let console = Console::new(color_mode, true);
+            let console = Console::stdout(color_mode);
             let report = Report::new("cargo-broom registry", Verdict::Skipped);
             writeln!(out, "{}", report.render(console))?;
         }
@@ -104,7 +104,7 @@ pub fn run_registry(
     }
 
     let mode_str = if dry_run { " (Dry Run)" } else { "" };
-    let console = Console::new(color_mode, true);
+    let console = Console::stdout(color_mode);
     let title = console.paint(
         Tone::Title,
         format!("cargo-broom Registry Sweep{}", mode_str),
