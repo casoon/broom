@@ -6,7 +6,7 @@
 tree and removes regenerable data without turning a routine cleanup into a risky
 filesystem operation.
 
-The current `0.1.0` codebase is a safety-first alpha. Conservative target cleanup,
+The current `0.2.0` codebase is a safety-first alpha. Conservative target cleanup,
 inspection, JSON reporting, and selective cache cleanup are available. Cargo
 fingerprint pruning remains experimental and is disabled by default.
 

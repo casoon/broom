@@ -1,6 +1,6 @@
 ---
 title: Command line
-description: Every command and option of cargo-broom 0.1.0, exit status and JSON output.
+description: Every command and option of cargo-broom 0.2.0, exit status and JSON output.
 order: 1
 ---
 

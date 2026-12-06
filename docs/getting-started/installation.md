@@ -1,8 +1,27 @@
 ---
 title: Installation
-description: Install cargo-broom from crates.io, straight from the Git repository, or from a local checkout. Cargo then runs it as `cargo broom`.
+description: Install cargo-broom from a prebuilt binary, crates.io, straight from the Git repository, or from a local checkout. Cargo then runs it as `cargo broom`.
 order: 1
 ---
+
+## Prebuilt binary
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/casoon/broom/main/install.sh | bash
+```
+
+The script downloads the release binary for your platform (macOS or Linux, aarch64 or
+x86_64), verifies its SHA-256 checksum and installs it to `/usr/local/bin`, or `~/bin` if
+that is not writable. `INSTALL_DIR` chooses another directory and `CARGO_BROOM_VERSION`
+pins a release such as `v0.2.0`. Windows binaries are attached to each
+[GitHub release](https://github.com/casoon/broom/releases).
+
+To verify a download by hand:
+
+```sh
+shasum -a 256 -c cargo-broom-aarch64-apple-darwin.tar.gz.sha256
+gh attestation verify cargo-broom-aarch64-apple-darwin.tar.gz --repo casoon/broom
+```
 
 ## From crates.io
 
@@ -41,7 +60,7 @@ CI runs formatting, Clippy and the test suite on Linux, macOS and Windows.
 
 ```sh
 cargo broom --version
-# cargo-broom 0.1.0
+# cargo-broom 0.2.0
 ```
 
 Cargo finds any binary named `cargo-<name>` on the `PATH` and runs it as `cargo <name>`, so

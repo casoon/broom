@@ -25,7 +25,7 @@ dry runs, interactive selection and JSON reports.
 
 cargo-broom does not remove shared, overridden or symlinked target directories as a whole, and it
 does not touch a target while a build holds its lock. It never deletes without `--dry-run`,
-`--interactive` or `--yes`. Version 0.1.0 is a safety-first alpha; fingerprint pruning is
+`--interactive` or `--yes`. Version 0.2.0 is a safety-first alpha; fingerprint pruning is
 experimental and off by default.
 
 It is meant for a developer machine with many long-lived checkouts, not for `target/`

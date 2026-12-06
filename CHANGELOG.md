@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
 ### Added
 
 - **Install:** prebuilt binaries for macOS (aarch64, x86_64), Linux (x86_64, aarch64,
@@ -19,7 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Report:** targets that were scanned but left alone are listed under "Skipped" with
   their size and the reason (newer than `--keep-days`, below `--keep-size`, shared or
   overridden target, build in progress). The JSON report gains `skipped_bytes`.
-- `--details` lists every entry of a report group. Reports show the first three
+- **Report:** `--details` lists every entry of a report group. Reports show the first three
   entries per group and pointed to `--details` for the rest, but the option did not
   exist.
 
@@ -32,7 +34,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Report:** the suggested command after a dry run repeats the options that produced
   the reported figure (`--clean-incremental`, `--keep-days`, `--trash`, …) and the scanned
   path, instead of a fixed `cargo broom -y`. The JSON report gains `rerun_command`.
-- The project site uses the current shared theme (0.23.2) and ends with a link to the quickstart.
+- **Contributors:** `runemark` 0.10; the project site uses the shared theme 0.23.2 and ends
+  with a link to the quickstart; CLI tests no longer depend on an inherited
+  `CARGO_TARGET_DIR`.
 
 ### Fixed
 
@@ -41,7 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and is no longer part of the published crate.
 - **Output:** colour and progress output follow the real terminal, so piped or
   redirected output stays plain even without `--color never`.
-- Projects sharing a target directory through a relative `target-dir` in
+- **Discovery:** projects sharing a target directory through a relative `target-dir` in
   `.cargo/config.toml` or a relative `CARGO_TARGET_DIR` were listed once per project,
   and `inspect` and `budget` counted the shared directory's size once per project.
   Target directories are now compared by their canonical path.

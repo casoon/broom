@@ -1,6 +1,6 @@
 [package]
 name = "cargo-broom"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 # 1.89 for std::fs::File::{try_lock,unlock} (running-build detection in discover.rs),
 # avoids pulling in a file-locking crate for one narrow check.
