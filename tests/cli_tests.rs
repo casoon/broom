@@ -9,6 +9,19 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command as ProcessCommand;
 
+/// In-process tests call `cargo metadata` themselves, which honours a `CARGO_TARGET_DIR`
+/// inherited from the developer's shell and would mark every target as overridden.
+/// Clear it once, before any test touches the environment; every test calls this first.
+fn isolate_env() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: every test calls this before doing anything else, and `Once` blocks
+        // concurrent callers until the variable is removed, so no other thread is
+        // reading or writing the environment at this point.
+        unsafe { std::env::remove_var("CARGO_TARGET_DIR") };
+    });
+}
+
 fn create_temp_workspace(name: &str) -> PathBuf {
     let temp_dir = std::env::temp_dir().join(format!("broom_test_{}_{}", name, std::process::id()));
     let _ = fs::remove_dir_all(&temp_dir);
@@ -63,6 +76,7 @@ fn cargo_broom_command() -> ProcessCommand {
 
 #[test]
 fn test_discover_targets() {
+    isolate_env();
     let ws = create_temp_workspace("discover");
     let opts = DiscoverOptions::default();
     let targets = discover_targets(&ws, &opts).unwrap();
@@ -78,6 +92,7 @@ fn test_discover_targets() {
 /// single ProjectTarget with owner_count reflecting all owners, not silently drop all but one.
 #[test]
 fn test_discover_targets_shared_target_dir_tracks_all_owners() {
+    isolate_env();
     let parent =
         std::env::temp_dir().join(format!("broom_test_shared_parent_{}", std::process::id()));
     let _ = fs::remove_dir_all(&parent);
@@ -126,6 +141,7 @@ fn test_discover_targets_shared_target_dir_tracks_all_owners() {
 
 #[test]
 fn test_level_a_coarse_cleaning() {
+    isolate_env();
     let ws = create_temp_workspace("level_a");
     let opts = DiscoverOptions::default();
     let targets = discover_targets(&ws, &opts).unwrap();
@@ -147,6 +163,7 @@ fn test_level_a_coarse_cleaning() {
 
 #[test]
 fn test_level_b_fine_cleaning() {
+    isolate_env();
     let ws = create_temp_workspace("level_b");
 
     // Add a second older fingerprint for the same crate to simulate stale artifacts
@@ -188,6 +205,7 @@ fn test_level_b_fine_cleaning() {
 
 #[test]
 fn test_clean_incremental_and_doc() {
+    isolate_env();
     let ws = create_temp_workspace("inc_doc");
     let target_dir = ws.join("target");
     let debug_dir = target_dir.join("debug");
@@ -224,6 +242,7 @@ fn test_clean_incremental_and_doc() {
 
 #[test]
 fn test_command_inspect_and_doctor() {
+    isolate_env();
     let ws = create_temp_workspace("cmd");
 
     let mut out_inspect = Vec::new();
@@ -266,6 +285,7 @@ fn test_command_inspect_and_doctor() {
 
 #[test]
 fn test_command_registry_and_toolchains() {
+    isolate_env();
     let ws = create_temp_workspace("reg_tc");
 
     let mut out_reg = Vec::new();
@@ -307,6 +327,7 @@ fn test_command_registry_and_toolchains() {
 
 #[test]
 fn test_run_broom_dry_run_json() {
+    isolate_env();
     let ws = create_temp_workspace("dry_run_json");
     let mut out = Vec::new();
 
@@ -350,6 +371,7 @@ fn test_run_broom_dry_run_json() {
 /// coarse clean (`keep_days: 0`) and the run is non-interactive/auto-confirmed.
 #[test]
 fn test_run_broom_skips_target_with_active_build_lock() {
+    isolate_env();
     let ws = create_temp_workspace("locked_target");
     let lock_path = ws.join("target").join(".cargo-lock");
     let holder = fs::File::create(&lock_path).unwrap();
@@ -397,6 +419,7 @@ fn test_run_broom_skips_target_with_active_build_lock() {
 
 #[test]
 fn cli_refuses_unconfirmed_cleanup() {
+    isolate_env();
     let ws = create_temp_workspace("cli_unconfirmed");
     let output = cargo_broom_command().arg(&ws).output().unwrap();
 
@@ -409,6 +432,7 @@ fn cli_refuses_unconfirmed_cleanup() {
 
 #[test]
 fn cli_yes_allows_standard_coarse_cleanup() {
+    isolate_env();
     let ws = create_temp_workspace("cli_confirmed");
     let output = cargo_broom_command()
         .args(["--yes", "--coarse-only", "--keep-days", "0"])
@@ -428,6 +452,7 @@ fn cli_yes_allows_standard_coarse_cleanup() {
 
 #[test]
 fn cli_project_runs_cleanup_for_exact_project() {
+    isolate_env();
     let ws = create_temp_workspace("cli_project");
     let output = cargo_broom_command()
         .args(["project"])
@@ -448,6 +473,7 @@ fn cli_project_runs_cleanup_for_exact_project() {
 
 #[test]
 fn cli_never_coarse_cleans_overridden_target() {
+    isolate_env();
     let ws = create_temp_workspace("cli_override");
     let shared_target = ws.join("shared-target");
     fs::rename(ws.join("target"), &shared_target).unwrap();
@@ -478,6 +504,7 @@ fn cli_never_coarse_cleans_overridden_target() {
 
 #[test]
 fn cli_fingerprint_parse_error_never_falls_back_to_coarse() {
+    isolate_env();
     let ws = create_temp_workspace("cli_bad_fingerprint");
     fs::create_dir_all(ws.join("target/debug/.fingerprint/unsupported-layout")).unwrap();
 
@@ -496,6 +523,7 @@ fn cli_fingerprint_parse_error_never_falls_back_to_coarse() {
 
 #[test]
 fn cli_registry_refuses_unconfirmed_cleanup() {
+    isolate_env();
     let ws = create_temp_workspace("cli_registry_guard");
     let cargo_home = ws.join("cargo-home");
     let crate_file = cargo_home
@@ -544,6 +572,7 @@ fn cli_registry_refuses_unconfirmed_cleanup() {
 
 #[test]
 fn cli_does_not_prune_fingerprints_without_experimental_opt_in() {
+    isolate_env();
     let ws = create_temp_workspace("cli_no_experimental_fine");
     let fingerprint = ws.join("target/debug/.fingerprint/dummy-pkg-1234567890abcdef");
 
@@ -565,6 +594,7 @@ fn cli_does_not_prune_fingerprints_without_experimental_opt_in() {
 
 #[test]
 fn cli_rejects_invalid_config_and_conflicting_modes() {
+    isolate_env();
     let ws = create_temp_workspace("cli_invalid_config");
     let config = ws.join("invalid.toml");
     fs::write(&config, "keep_dayz = 7\n").unwrap();
@@ -616,6 +646,7 @@ fn create_temp_parent(name: &str) -> PathBuf {
 /// listed once and counted once.
 #[test]
 fn test_discover_targets_relative_config_target_dir_is_shared() {
+    isolate_env();
     let parent = create_temp_parent("relative_config_target");
     let shared_target = parent.join("shared-target");
     fs::create_dir_all(&shared_target).unwrap();
@@ -648,6 +679,7 @@ fn test_discover_targets_relative_config_target_dir_is_shared() {
 /// config `target-dir`.
 #[test]
 fn cli_inspect_relative_cargo_target_dir_is_shared() {
+    isolate_env();
     let parent = create_temp_parent("relative_env_target");
     let shared_target = parent.join("env-target");
     fs::create_dir_all(&shared_target).unwrap();
@@ -681,6 +713,7 @@ fn cli_inspect_relative_cargo_target_dir_is_shared() {
 /// all", so `--details` must exist and show every entry.
 #[test]
 fn cli_details_shows_every_finding() {
+    isolate_env();
     let parent = create_temp_parent("budget_details");
     let names = ["alpha", "bravo", "charlie", "delta"];
     for name in names {
