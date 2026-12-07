@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-07
+
+### Changed
+
+- **Install:** the crate is published to crates.io by the release workflow through
+  Trusted Publishing, after approval in the `crates-io` environment, instead of from a
+  local machine.
+- **Docs:** a guide for running cargo-broom from AI coding agents, with instructions and
+  permission rules that keep every deletion behind a confirmation.
+  Details: [With AI agents](https://casoon.github.io/broom/docs/guides/ai-agents/).
+
 ## [0.2.0] - 2026-12-07
 
 ### Added
@@ -78,5 +89,7 @@ Initial release.
   surfaced as a size-over-time comparison in reports.
 - `broom.toml` / `~/.config/cargo-broom/config.toml` configuration file support.
 
-[Unreleased]: https://github.com/casoon/broom/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/casoon/broom/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/casoon/broom/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/casoon/broom/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/casoon/broom/releases/tag/v0.1.0
