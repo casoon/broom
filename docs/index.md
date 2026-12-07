@@ -34,7 +34,7 @@ directories cached between CI runs.
 ## How the docs are organised
 
 - **Getting started**: install the crate and run a first dry run.
-- **Guides**: the [safety rules](guides/safety/), [multi-project mode](guides/multi-project/)
-  and the [cleanup modes](guides/cleanup-modes/).
+- **Guides**: the [safety rules](guides/safety/), [multi-project mode](guides/multi-project/),
+  the [cleanup modes](guides/cleanup-modes/) and [working with AI agents](guides/ai-agents/).
 - **Reference**: every command and option, and the configuration file. The library API is
   documented on [docs.rs](https://docs.rs/cargo-broom).

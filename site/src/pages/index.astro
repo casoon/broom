@@ -238,6 +238,10 @@ gh attestation verify cargo-broom-aarch64-apple-darwin.tar.gz --repo casoon/broo
         a: 'With --trash, removed targets go to the system trash and can be restored from there. Without it they are deleted; Cargo rebuilds them on the next build.',
       },
       {
+        q: 'Can an AI coding agent run it?',
+        a: 'Yes, through the shell: it can run the read-only commands and a dry run with --format json, summarise the result and run the suggested cleanup command after your approval. The guide "With AI agents" has instructions to give the agent and permission rules that keep every deletion behind a confirmation.',
+      },
+      {
         q: 'Is it safe to run on a schedule?',
         a: 'Yes. A scheduled run passes --yes explicitly, takes thresholds from broom.toml and skips any target a build currently holds. With --format json the report can be logged.',
       },

@@ -247,6 +247,10 @@ gh attestation verify cargo-broom-aarch64-apple-darwin.tar.gz --repo casoon/broo
         a: 'Mit --trash landen entfernte Targets im Papierkorb und lassen sich von dort wiederherstellen. Ohne das Flag werden sie gelöscht; Cargo baut sie beim nächsten Build neu.',
       },
       {
+        q: 'Kann ein KI-Coding-Agent cargo-broom bedienen?',
+        a: 'Ja, über die Shell: Er führt die lesenden Befehle und einen Dry-Run mit --format json aus, fasst das Ergebnis zusammen und startet den vorgeschlagenen Aufräumbefehl erst nach Freigabe. Die Anleitung „With AI agents“ (englisch) enthält Anweisungen für den Agenten und Berechtigungsregeln, die jedes Löschen hinter einer Bestätigung halten.',
+      },
+      {
         q: 'Kann cargo-broom zeitgesteuert laufen?',
         a: 'Ja. Ein geplanter Lauf übergibt --yes ausdrücklich, liest Schwellenwerte aus broom.toml und überspringt jedes Target, das gerade ein Build hält. Mit --format json lässt sich der Bericht protokollieren.',
       },
