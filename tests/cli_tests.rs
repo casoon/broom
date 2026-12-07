@@ -820,10 +820,15 @@ fn next_step_command_reproduces_active_flags_and_path() {
     opts.clean_doc = true;
     opts.trash = true;
 
-    let expected = format!(
-        "cargo broom -y --keep-days 0 --keep-size 1B --clean-doc --trash {}",
-        ws.display()
-    );
+    // Windows paths contain backslashes, so the command quotes them.
+    let path = ws.display().to_string();
+    let path = if path.contains('\\') {
+        format!("'{path}'")
+    } else {
+        path
+    };
+    let expected =
+        format!("cargo broom -y --keep-days 0 --keep-size 1B --clean-doc --trash {path}");
     let mut out = Vec::new();
     run_broom(opts, &mut out).unwrap();
     let out = String::from_utf8(out).unwrap();
