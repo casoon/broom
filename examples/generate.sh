@@ -9,6 +9,8 @@
 # replaced with `~/code` so the fixtures stay reviewable.
 #
 #   examples/generate.sh            (from anywhere; needs cargo)
+#
+# The start-page hero is built from dry-run.txt: run `node site/hero/build.mjs` afterwards.
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"

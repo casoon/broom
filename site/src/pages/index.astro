@@ -2,102 +2,247 @@
 import {
   Badge,
   Badges,
-  BuildOutput,
   CallToAction,
   CodeBlock,
-  Facts,
+  Faq,
   Features,
+  Flow,
   Hero,
   Install,
   Quickstart,
+  ReleaseHighlights,
+  Split,
+  StatBand,
   Terminal,
 } from '@casoon/pages-theme/components';
 import Base from '@casoon/pages-theme/layouts/Base.astro';
 import { url } from '@casoon/pages-theme/url';
-import dryRun from '../../../examples/dry-run.txt?raw';
-import inspect from '../../../examples/inspect.txt?raw';
+import config from 'virtual:casoon-pages/config';
+import { hero, install, latestRelease, outputs, quickstart } from '../start-page';
 
-const quickstart = `# What is there? Read-only.
-cargo broom inspect ~/code
+const alternates = [
+  { lang: 'en' as const, href: url() },
+  { lang: 'de' as const, href: url('de/') },
+];
 
-# What would go? Deletes nothing.
-cargo broom --dry-run --keep-days 30 --keep-size 50MB ~/code
-
-# Clean up, recoverably
-cargo broom --yes --trash --keep-days 30 --keep-size 50MB ~/code`;
+const verify = `# every archive has a .sha256 and a build provenance attestation
+shasum -a 256 -c cargo-broom-aarch64-apple-darwin.tar.gz.sha256
+gh attestation verify cargo-broom-aarch64-apple-darwin.tar.gz --repo casoon/broom`;
 ---
 
-<Base>
+<Base lang="en" alternates={alternates}>
   <Hero
-    title="Sweep cold Cargo targets, not your work."
-    lead="cargo-broom finds the build output of every Rust project below a directory and removes what has gone cold. It refuses to delete without an explicit flag, and it never removes a shared, overridden or running target as a whole."
+    eyebrow="CASOON · Open Source"
+    layout="editorial"
+    title="Removes stale Cargo build output from all your Rust projects."
+    lead="cargo-broom is a Cargo subcommand that scans a directory of Rust projects and removes the target/ directories nobody has built for a while. It shows first what would go, deletes only with an explicit flag and leaves shared and running targets alone."
   >
-    <Install
-      commands={[
-        { label: 'cargo', command: 'cargo install cargo-broom' },
-        { label: 'git', command: 'cargo install --git https://github.com/casoon/broom' },
-      ]}
-    />
+    <Install commands={install} />
     <Badges>
       <Badge>MIT</Badge>
-      <Badge>v0.2.0</Badge>
+      <Badge>v{config.version}</Badge>
       <Badge>Cargo subcommand</Badge>
-      <Badge>Rust 1.89+</Badge>
+      <Badge>macOS · Linux · Windows</Badge>
     </Badges>
-    <Terminal slot="output" title="cargo broom --dry-run ~/code" dots ansi={dryRun} />
+    <picture slot="output">
+      <source
+        media="(max-width: 640px)"
+        srcset={hero.narrow.src}
+        width={hero.narrow.width}
+        height={hero.narrow.height}
+      />
+      <img
+        class="terminal-demo"
+        src={hero.wide.src}
+        width={hero.wide.width}
+        height={hero.wide.height}
+        alt="Terminal: cargo broom --dry-run ~/code over five sample projects. Reclaimable 2.87 MiB. Level A, full target clean: blog-engine 1.85 MiB and weather-api 1.02 MiB. Skipped, 3 targets with 5.91 MiB: invoice-cli and toolkit-core because they are newer than keep-days, plugin-a because it is a shared target directory. Next step: cargo broom -y ~/code."
+      />
+    </picture>
   </Hero>
 
-  <Facts
+  <StatBand
     items={[
-      { value: '3', label: 'flags that allow a cleanup: --dry-run, --interactive, --yes' },
-      { value: '14 days', label: 'default age before a whole target qualifies' },
+      { value: '14 days', label: 'without a build before a whole target qualifies (default)' },
+      { value: '3', label: 'flags that allow a run: --dry-run, --interactive, --yes' },
       { value: '6', label: 'subcommands, four of them read-only' },
-      { value: '3', label: 'CI platforms: Linux, macOS, Windows' },
+      { value: '5', label: 'prebuilt binaries with checksums and provenance' },
     ]}
   />
+
+  <Flow
+    eyebrow="How a run works"
+    title="From a directory of projects to a report of what went and what stayed"
+    lead="Every run takes the same five steps, whether it covers one project or a whole `~/code`."
+    stages={[
+      {
+        label: 'Find',
+        artifact: 'cargo metadata',
+        title: 'Discover targets',
+        body: 'Walks the directory, resolves each workspace and its real target directory. A workspace counts once; projects that share a target are grouped.',
+      },
+      {
+        label: 'Protect',
+        artifact: 'shared · override · lock',
+        title: 'Rule out the risky ones',
+        body: 'Shared, overridden, symlinked or non-standard targets and targets held by a running build are never removed as a whole.',
+      },
+      {
+        label: 'Judge',
+        artifact: '--keep-days · --keep-size',
+        title: 'Apply the policy',
+        body: 'A target qualifies when its newest build file is older than `--keep-days` and, if set, larger than `--keep-size`.',
+      },
+      {
+        label: 'Clean',
+        artifact: 'target/ · incremental/ · doc/',
+        title: 'Remove what qualifies',
+        body: 'Cold targets go whole, or to the trash with `--trash`. Large active targets only lose incremental caches and generated docs.',
+      },
+      {
+        label: 'Report',
+        artifact: 'Skipped · Next steps',
+        title: 'Account for every target',
+        body: 'Each target appears with its size: cleaned, or skipped with the reason. The suggested command repeats the run’s options.',
+      },
+    ]}
+  />
+
+  <Split
+    index="01"
+    eyebrow="Safety"
+    title="Nothing is deleted unless the command line says so"
+    lead="Without `--dry-run`, `--interactive` or `--yes`, cargo-broom stops before it scans anything and exits with status 1. A configuration file can set thresholds, but it cannot supply the confirmation."
+    points={[
+      '`--dry-run` lists what would go and changes nothing on disk.',
+      '`--interactive` lets you pick the targets one by one.',
+      '`--trash` moves removed targets to the system trash instead of deleting them.',
+    ]}
+    links={[{ label: 'Safety guide', href: url('docs/guides/safety/') }]}
+  >
+    <Terminal title="cargo broom ~/code" ansi={outputs.refused} />
+  </Split>
+
+  <Split
+    index="02"
+    eyebrow="Discovery"
+    title="One command for every checkout below a directory"
+    lead="`cargo broom inspect` lists every target it finds, with its size, and deletes nothing. Workspaces appear once; projects that share an overridden target appear as one entry and are marked."
+    points={[
+      'Discovery follows `cargo metadata`, so `CARGO_TARGET_DIR` and `build.target-dir` are respected.',
+      '`--skip`, `--ignore` and `--hidden` narrow or widen the scan.',
+      '`cargo broom project <path>` applies the same policy to a single project.',
+    ]}
+    links={[{ label: 'Many projects at once', href: url('docs/guides/multi-project/') }]}
+    reverse
+  >
+    <Terminal title="cargo broom inspect ~/code" ansi={outputs.inspect} />
+  </Split>
+
+  <Split
+    index="03"
+    eyebrow="Active projects"
+    title="Projects in use lose only their caches"
+    lead="A target that is too recent for a full removal but larger than `--keep-size` is not left untouched: cargo-broom removes its incremental caches and generated docs and keeps the build itself. Targets that stay are listed with the reason."
+    points={[
+      '`--clean-incremental` and `--clean-doc` select the cache cleanup explicitly.',
+      'Fingerprint pruning for old toolchains is opt-in with `--experimental-fine`.',
+      'The next-step command reproduces the run, here including `--keep-size`.',
+    ]}
+    links={[{ label: 'Cleanup modes', href: url('docs/guides/cleanup-modes/') }]}
+  >
+    <Terminal title="cargo broom --dry-run --keep-size 1500KB ~/code" ansi={outputs.keepSize} />
+  </Split>
+
+  <Split
+    index="04"
+    eyebrow="Overview"
+    title="One disk budget for all Rust projects"
+    lead="`cargo broom budget` adds up every target below a directory and compares the total with a limit. Over budget, it names the largest projects; it never deletes anything."
+    links={[{ label: 'CLI reference', href: url('docs/reference/cli/') }]}
+    reverse
+  >
+    <Terminal title="cargo broom budget ~/code --limit 5MB" ansi={outputs.budget} />
+  </Split>
 
   <Features
+    heading="Beyond target/"
+    layout="grid"
     items={[
       {
-        title: 'Nothing happens by default',
-        body: 'A cleanup needs --dry-run, --interactive or --yes on the command line. The configuration file cannot supply the confirmation.',
+        title: 'Registry cache',
+        body: '`cargo broom registry` removes crate archives from `~/.cargo/registry` whose version no `Cargo.lock` below the root references. Like every cleanup, only with `--dry-run` or `--yes`.',
       },
       {
-        title: 'Only plain local targets go whole',
-        body: 'A full removal is limited to <workspace>/target. Shared, overridden, symlinked and locked targets are skipped.',
+        title: 'Toolchains',
+        body: '`cargo broom toolchains` lists installed rustup toolchains and marks those that no `rust-toolchain` file below the root references.',
       },
       {
-        title: 'One command for every checkout',
-        body: 'Recursive discovery resolves each workspace and its real target directory with cargo metadata, then judges every project by age and size.',
+        title: 'Doctor',
+        body: '`cargo broom doctor` reports local target overrides that conflict with a global `CARGO_TARGET_DIR`, unusually large targets and builds in progress.',
       },
       {
-        title: 'Selective cleanup for active projects',
-        body: 'Remove incremental caches and generated docs from targets you still use. Fingerprint pruning is opt-in and marked experimental.',
+        title: 'JSON and history',
+        body: '`--format json` writes the report to stdout for scripts. `--history` keeps a 14-day log of target sizes and shows whether targets grow back.',
       },
       {
-        title: 'Recoverable and scriptable',
-        body: '--trash sends removed targets to the OS trash, --format json feeds scripts, --history tracks whether targets grow back.',
+        title: 'Scheduled runs',
+        body: 'Settings live in `broom.toml`, the confirmation stays on the command line. A launchd example for a run every two days is part of the repository.',
+      },
+      {
+        title: 'Verifiable binaries',
+        body: 'Release archives for macOS, Linux and Windows come with SHA-256 checksums and a signed build provenance attestation; the installer checks the hash before installing.',
       },
     ]}
   />
 
-  <BuildOutput
-    caption="Captured from cargo-broom 0.2.0 over five sample projects that examples/generate.sh builds in a temporary directory. Only the temporary path is shortened to ~/code."
-    file="examples/inspect.txt"
+  <Split
+    index="05"
+    eyebrow="Install"
+    title="A prebuilt binary or a build from crates.io"
+    lead="The installer downloads the archive for your platform from the GitHub release, compares its SHA-256 and installs `cargo-broom` into `/usr/local/bin` or `~/bin`. `cargo install cargo-broom` builds it from source instead."
+    points={[
+      '`CARGO_BROOM_VERSION` pins a release, `INSTALL_DIR` picks the directory.',
+      'Every archive can be traced to the workflow run that built it.',
+    ]}
+    links={[{ label: 'Installation', href: url('docs/getting-started/installation/') }]}
   >
-    <Terminal title="cargo broom inspect ~/code" ansi={inspect} />
-  </BuildOutput>
+    <CodeBlock code={verify} lang="shell" title="verify a download" label="Shell" />
+  </Split>
 
   <Quickstart
     lead="Inspect, preview, then clean. The first two steps change nothing on disk."
     steps={[
-      'Install the crate; Cargo runs it as <code>cargo broom</code>.',
+      'Install the binary; Cargo runs it as <code>cargo broom</code>.',
       'Run <code>inspect</code> and a <code>--dry-run</code> over the directory that holds your projects.',
       'When the selection is right, clean with <code>--interactive</code> or <code>--yes</code>.',
     ]}
   >
-    <CodeBlock code={quickstart} lang="shell" title="terminal" label="Shell" />
+    <CodeBlock code={quickstart.en} lang="shell" title="terminal" label="Shell" />
   </Quickstart>
+
+  {latestRelease && <ReleaseHighlights release={latestRelease} />}
+
+  <Faq
+    items={[
+      {
+        q: 'What does cargo-broom delete?',
+        a: 'Only Cargo build output: whole target directories of projects that have not been built for --keep-days, or the incremental and doc caches inside active ones. Source files, Cargo.lock and anything outside a target directory are never touched.',
+      },
+      {
+        q: 'How is that different from cargo clean?',
+        a: 'cargo clean empties one project, immediately and completely. cargo-broom covers every project below a directory, decides per project by age and size, leaves shared and running targets alone and shows the result before anything is removed.',
+      },
+      {
+        q: 'Can I undo a cleanup?',
+        a: 'With --trash, removed targets go to the system trash and can be restored from there. Without it they are deleted; Cargo rebuilds them on the next build.',
+      },
+      {
+        q: 'Is it safe to run on a schedule?',
+        a: 'Yes. A scheduled run passes --yes explicitly, takes thresholds from broom.toml and skips any target a build currently holds. With --format json the report can be logged.',
+      },
+    ]}
+  />
 
   <CallToAction
     title="Inspect first, clean second."
@@ -105,3 +250,14 @@ cargo broom --yes --trash --keep-days 30 --keep-size 50MB ~/code`;
     label="Read the quickstart"
   />
 </Base>
+
+<style>
+  /* Never scale the scene beyond a readable terminal size. */
+  .terminal-demo {
+    display: block;
+    width: 100%;
+    max-width: 920px;
+    height: auto;
+    margin: 0 auto;
+  }
+</style>

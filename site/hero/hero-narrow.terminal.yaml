@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "terminal": {
+    "title": "cargo broom",
+    "cols": 52,
+    "rows": 25,
+    "theme": "catppuccin-mocha"
+  },
+  "steps": [
+    {
+      "run": "cargo broom --dry-run ~/code"
+    },
+    {
+      "output": {
+        "raw": "\u001b[1;96mcargo-broom Summary (Dry Run)\u001b[0m\r\n\u001b[36mℹ\u001b[0m cargo-broom\r\n\r\n  \u001b[2mReclaimable: \u001b[0m\u001b[36m2.87 MiB\u001b[0m\r\n\r\n● \u001b[1;96mLevel A — Full Target Clean (Coarse)\u001b[0m \u001b[2m(2)\u001b[0m\r\n  - \u001b[36mblog-engine (1.85 MiB)\u001b[0m at \u001b[1;92m~/code/blog-engine/target\u001b[0m\r\n  - \u001b[36mweather-api (1.02 MiB)\u001b[0m at \u001b[1;92m~/code/weather-api/target\u001b[0m\r\n\r\n● \u001b[1;96mSkipped (3 targets, 5.91 MiB)\u001b[0m \u001b[2m(3)\u001b[0m\r\n  - \u001b[1;93minvoice-cli (2.82 MiB) — newer than keep-days (last activity 0d ago)\u001b[0m at \u001b[1;92m~/code/invoice-cli/target\u001b[0m\r\n  - \u001b[1;93mplugin-a (+1 more, shared target) (2.03 MiB) — shared target directory\u001b[0m at \u001b[1;92m~/code/plugins/shared-target\u001b[0m\r\n  - \u001b[1;93mtoolkit-core (1.06 MiB) — newer than keep-days (last activity 0d ago)\u001b[0m at \u001b[1;92m~/code/toolkit/target\u001b[0m\r\n\r\n\u001b[1;96mNext steps:\u001b[0m\r\n  • Run the command below to reclaim 2.87 MiB\r\n    \u001b[36m$ cargo broom -y ~/code\u001b[0m\r\n"
+      },
+      "delay": 4
+    },
+    {
+      "wait": 6000
+    }
+  ]
+}

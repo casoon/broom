@@ -1,0 +1,272 @@
+---
+// German start page. Docs, examples and changelog stay English; this page links to them.
+import {
+  Badge,
+  Badges,
+  CallToAction,
+  CodeBlock,
+  Faq,
+  Features,
+  Flow,
+  Hero,
+  Install,
+  Quickstart,
+  ReleaseHighlights,
+  Split,
+  StatBand,
+  Terminal,
+} from '@casoon/pages-theme/components';
+import Base from '@casoon/pages-theme/layouts/Base.astro';
+import { url } from '@casoon/pages-theme/url';
+import config from 'virtual:casoon-pages/config';
+import { hero, install, latestRelease, outputs, quickstart } from '../../start-page';
+
+const alternates = [
+  { lang: 'en' as const, href: url() },
+  { lang: 'de' as const, href: url('de/') },
+];
+
+const verify = `# zu jedem Archiv gibt es eine .sha256 und eine Build-Provenance-Attestation
+shasum -a 256 -c cargo-broom-aarch64-apple-darwin.tar.gz.sha256
+gh attestation verify cargo-broom-aarch64-apple-darwin.tar.gz --repo casoon/broom`;
+---
+
+<Base
+  lang="de"
+  alternates={alternates}
+  description="Cargo-Unterbefehl, der alte Build-Ausgaben vieler Rust-Projekte vorsichtig entfernt."
+>
+  <Hero
+    lang="de"
+    eyebrow="CASOON · Open Source"
+    layout="editorial"
+    title="Entfernt alte Cargo-Build-Ausgaben aus allen Rust-Projekten."
+    lead="cargo-broom ist ein Cargo-Unterbefehl. Er durchsucht ein Verzeichnis mit Rust-Projekten und entfernt die target/-Verzeichnisse, die länger nicht gebaut wurden. Er zeigt zuerst, was wegfallen würde, löscht nur mit ausdrücklichem Flag und lässt geteilte und laufende Targets in Ruhe."
+  >
+    <Install commands={install} label="Installation" />
+    <Badges>
+      <Badge>MIT</Badge>
+      <Badge>v{config.version}</Badge>
+      <Badge>Cargo-Unterbefehl</Badge>
+      <Badge>macOS · Linux · Windows</Badge>
+    </Badges>
+    <picture slot="output">
+      <source
+        media="(max-width: 640px)"
+        srcset={hero.narrow.src}
+        width={hero.narrow.width}
+        height={hero.narrow.height}
+      />
+      <img
+        class="terminal-demo"
+        src={hero.wide.src}
+        width={hero.wide.width}
+        height={hero.wide.height}
+        alt="Terminal: cargo broom --dry-run ~/code über fünf Beispielprojekte. Freizugeben 2,87 MiB. Level A, ganzes Target: blog-engine 1,85 MiB und weather-api 1,02 MiB. Übersprungen, 3 Targets mit 5,91 MiB: invoice-cli und toolkit-core, weil sie jünger als keep-days sind, plugin-a, weil es ein geteiltes Target-Verzeichnis ist. Nächster Schritt: cargo broom -y ~/code."
+      />
+    </picture>
+  </Hero>
+
+  <StatBand
+    lang="de"
+    items={[
+      { value: '14 Tage', label: 'ohne Build, bevor ein ganzes Target infrage kommt (Standard)' },
+      { value: '3', label: 'Flags erlauben einen Lauf: --dry-run, --interactive, --yes' },
+      { value: '6', label: 'Unterbefehle, vier davon nur lesend' },
+      { value: '5', label: 'fertige Binaries mit Prüfsummen und Provenance' },
+    ]}
+  />
+
+  <Flow
+    eyebrow="Ablauf eines Laufs"
+    title="Vom Projektverzeichnis zum Bericht, was entfernt wurde und was blieb"
+    lead="Jeder Lauf geht dieselben fünf Schritte, ob er ein Projekt abdeckt oder ein ganzes `~/code`."
+    stages={[
+      {
+        label: 'Finden',
+        artifact: 'cargo metadata',
+        title: 'Targets ermitteln',
+        body: 'Durchläuft das Verzeichnis und ermittelt zu jedem Workspace das tatsächliche Target-Verzeichnis. Ein Workspace zählt einmal; Projekte mit gemeinsamem Target werden zusammengefasst.',
+      },
+      {
+        label: 'Schützen',
+        artifact: 'shared · override · lock',
+        title: 'Riskante Fälle ausschließen',
+        body: 'Geteilte, umgeleitete, verlinkte oder ungewöhnlich gelegene Targets und Targets, die ein laufender Build hält, werden nie als Ganzes entfernt.',
+      },
+      {
+        label: 'Bewerten',
+        artifact: '--keep-days · --keep-size',
+        title: 'Regeln anwenden',
+        body: 'Ein Target kommt infrage, wenn seine jüngste Build-Datei älter als `--keep-days` ist und es, falls gesetzt, größer als `--keep-size` ist.',
+      },
+      {
+        label: 'Aufräumen',
+        artifact: 'target/ · incremental/ · doc/',
+        title: 'Entfernen, was infrage kommt',
+        body: 'Alte Targets werden ganz entfernt, mit `--trash` in den Papierkorb. Große aktive Targets verlieren nur inkrementelle Caches und erzeugte Doku.',
+      },
+      {
+        label: 'Berichten',
+        artifact: 'Skipped · Next steps',
+        title: 'Jedes Target ausweisen',
+        body: 'Jedes Target erscheint mit Größe: entfernt oder übersprungen, mit Grund. Der vorgeschlagene Befehl übernimmt die Optionen des Laufs.',
+      },
+    ]}
+  />
+
+  <Split
+    index="01"
+    eyebrow="Sicherheit"
+    title="Gelöscht wird nur, wenn es auf der Kommandozeile steht"
+    lead="Ohne `--dry-run`, `--interactive` oder `--yes` bricht cargo-broom vor dem Durchsuchen ab und endet mit Status 1. Eine Konfigurationsdatei kann Schwellenwerte setzen, die Bestätigung aber nicht ersetzen."
+    points={[
+      '`--dry-run` zeigt, was entfernt würde, und ändert nichts auf der Platte.',
+      '`--interactive` lässt die Targets einzeln auswählen.',
+      '`--trash` verschiebt entfernte Targets in den Papierkorb, statt sie zu löschen.',
+    ]}
+    links={[{ label: 'Sicherheit (englisch)', href: url('docs/guides/safety/') }]}
+  >
+    <Terminal title="cargo broom ~/code" ansi={outputs.refused} />
+  </Split>
+
+  <Split
+    index="02"
+    eyebrow="Überblick"
+    title="Ein Befehl für alle Checkouts unter einem Verzeichnis"
+    lead="`cargo broom inspect` listet jedes gefundene Target mit Größe und löscht nichts. Workspaces erscheinen einmal; Projekte, die sich ein umgeleitetes Target teilen, stehen als ein markierter Eintrag."
+    points={[
+      'Die Suche folgt `cargo metadata` und beachtet damit `CARGO_TARGET_DIR` und `build.target-dir`.',
+      '`--skip`, `--ignore` und `--hidden` grenzen die Suche ein oder erweitern sie.',
+      '`cargo broom project <pfad>` wendet dieselben Regeln auf ein einzelnes Projekt an.',
+    ]}
+    links={[{ label: 'Viele Projekte (englisch)', href: url('docs/guides/multi-project/') }]}
+    reverse
+  >
+    <Terminal title="cargo broom inspect ~/code" ansi={outputs.inspect} />
+  </Split>
+
+  <Split
+    index="03"
+    eyebrow="Aktive Projekte"
+    title="Projekte in Arbeit verlieren nur ihre Caches"
+    lead="Ein Target, das für ein vollständiges Entfernen zu jung, aber größer als `--keep-size` ist, bleibt nicht einfach liegen: cargo-broom entfernt die inkrementellen Caches und die erzeugte Doku und behält den Build selbst. Was bleibt, steht mit Grund im Bericht."
+    points={[
+      '`--clean-incremental` und `--clean-doc` wählen das Cache-Aufräumen ausdrücklich.',
+      'Fingerprints alter Toolchains entfernt nur das experimentelle `--experimental-fine`.',
+      'Der vorgeschlagene Befehl wiederholt den Lauf, hier samt `--keep-size`.',
+    ]}
+    links={[{ label: 'Aufräum-Modi (englisch)', href: url('docs/guides/cleanup-modes/') }]}
+  >
+    <Terminal title="cargo broom --dry-run --keep-size 1500KB ~/code" ansi={outputs.keepSize} />
+  </Split>
+
+  <Split
+    index="04"
+    eyebrow="Speicherbudget"
+    title="Ein Budget für alle Rust-Projekte"
+    lead="`cargo broom budget` addiert alle Targets unter einem Verzeichnis und vergleicht die Summe mit einer Grenze. Ist sie überschritten, nennt es die größten Projekte; gelöscht wird nichts."
+    links={[{ label: 'CLI-Referenz (englisch)', href: url('docs/reference/cli/') }]}
+    reverse
+  >
+    <Terminal title="cargo broom budget ~/code --limit 5MB" ansi={outputs.budget} />
+  </Split>
+
+  <Features
+    heading="Über target/ hinaus"
+    layout="grid"
+    items={[
+      {
+        title: 'Registry-Cache',
+        body: '`cargo broom registry` entfernt Crate-Archive aus `~/.cargo/registry`, deren Version kein `Cargo.lock` unter dem Verzeichnis nennt. Wie jedes Aufräumen nur mit `--dry-run` oder `--yes`.',
+      },
+      {
+        title: 'Toolchains',
+        body: '`cargo broom toolchains` listet installierte rustup-Toolchains und markiert die, auf die keine `rust-toolchain`-Datei unter dem Verzeichnis verweist.',
+      },
+      {
+        title: 'Diagnose',
+        body: '`cargo broom doctor` meldet lokale Target-Umleitungen trotz globalem `CARGO_TARGET_DIR`, ungewöhnlich große Targets und laufende Builds.',
+      },
+      {
+        title: 'JSON und Verlauf',
+        body: '`--format json` schreibt den Bericht für Skripte auf stdout. `--history` führt ein 14-Tage-Protokoll der Target-Größen und zeigt, ob Targets wieder wachsen.',
+      },
+      {
+        title: 'Geplante Läufe',
+        body: 'Einstellungen stehen in `broom.toml`, die Bestätigung bleibt auf der Kommandozeile. Ein launchd-Beispiel für einen Lauf alle zwei Tage liegt im Repository.',
+      },
+      {
+        title: 'Prüfbare Binaries',
+        body: 'Release-Archive für macOS, Linux und Windows kommen mit SHA-256-Prüfsummen und signierter Build-Provenance; das Installationsskript prüft die Prüfsumme vor der Installation.',
+      },
+    ]}
+  />
+
+  <Split
+    index="05"
+    eyebrow="Installation"
+    title="Fertiges Binary oder Build von crates.io"
+    lead="Das Installationsskript lädt das Archiv für die eigene Plattform aus dem GitHub-Release, vergleicht die SHA-256-Prüfsumme und installiert `cargo-broom` nach `/usr/local/bin` oder `~/bin`. `cargo install cargo-broom` baut es stattdessen aus dem Quelltext."
+    points={[
+      '`CARGO_BROOM_VERSION` legt ein Release fest, `INSTALL_DIR` das Zielverzeichnis.',
+      'Jedes Archiv lässt sich auf den Workflow-Lauf zurückführen, der es gebaut hat.',
+    ]}
+    links={[{ label: 'Installation (englisch)', href: url('docs/getting-started/installation/') }]}
+  >
+    <CodeBlock code={verify} lang="shell" title="Download prüfen" label="Shell" />
+  </Split>
+
+  <Quickstart
+    lang="de"
+    lead="Ansehen, prüfen, dann aufräumen. Die ersten beiden Schritte ändern nichts auf der Platte."
+    steps={[
+      'Binary installieren; Cargo ruft es als <code>cargo broom</code> auf.',
+      '<code>inspect</code> und einen <code>--dry-run</code> über das Verzeichnis mit den Projekten laufen lassen.',
+      'Passt die Auswahl, mit <code>--interactive</code> oder <code>--yes</code> aufräumen.',
+    ]}
+  >
+    <CodeBlock code={quickstart.de} lang="shell" title="Terminal" label="Shell" />
+  </Quickstart>
+
+  {latestRelease && <ReleaseHighlights release={latestRelease} lang="de" />}
+
+  <Faq
+    lang="de"
+    items={[
+      {
+        q: 'Was löscht cargo-broom?',
+        a: 'Nur Cargo-Build-Ausgaben: ganze Target-Verzeichnisse von Projekten, die seit --keep-days nicht gebaut wurden, oder die inkrementellen Caches und die Doku in aktiven Projekten. Quelltext, Cargo.lock und alles außerhalb eines Target-Verzeichnisses bleiben unberührt.',
+      },
+      {
+        q: 'Was ist der Unterschied zu cargo clean?',
+        a: 'cargo clean leert ein Projekt, sofort und vollständig. cargo-broom deckt alle Projekte unter einem Verzeichnis ab, entscheidet pro Projekt nach Alter und Größe, lässt geteilte und laufende Targets in Ruhe und zeigt das Ergebnis, bevor etwas entfernt wird.',
+      },
+      {
+        q: 'Lässt sich ein Aufräumen rückgängig machen?',
+        a: 'Mit --trash landen entfernte Targets im Papierkorb und lassen sich von dort wiederherstellen. Ohne das Flag werden sie gelöscht; Cargo baut sie beim nächsten Build neu.',
+      },
+      {
+        q: 'Kann cargo-broom zeitgesteuert laufen?',
+        a: 'Ja. Ein geplanter Lauf übergibt --yes ausdrücklich, liest Schwellenwerte aus broom.toml und überspringt jedes Target, das gerade ein Build hält. Mit --format json lässt sich der Bericht protokollieren.',
+      },
+    ]}
+  />
+
+  <CallToAction
+    title="Erst ansehen, dann aufräumen."
+    href={url('docs/getting-started/quickstart/')}
+    label="Quickstart lesen (englisch)"
+  />
+</Base>
+
+<style>
+  /* Never scale the scene beyond a readable terminal size. */
+  .terminal-demo {
+    display: block;
+    width: 100%;
+    max-width: 920px;
+    height: auto;
+    margin: 0 auto;
+  }
+</style>
