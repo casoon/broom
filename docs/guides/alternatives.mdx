@@ -1,0 +1,42 @@
+---
+title: cargo-broom and the alternatives
+sidebarLabel: Alternatives
+description: When cargo clean or a short find script is enough, and when cargo-broom is the better choice for freeing disk space from Rust build output.
+order: 5
+---
+
+There are three common ways to free the disk space that Cargo's `target/` directories take up.
+They differ in how many projects they cover and in what they check before deleting. As of
+December 2026, with Cargo 1.100:
+
+<Compare
+  columns={['cargo clean', 'find … -name target', 'cargo-broom']}
+  highlight={2}
+  rows={[
+    { topic: 'Projects per run', cells: ['One workspace', 'Every directory named `target`', 'Every workspace below a directory'] },
+    { topic: 'Finds the real target directory', cells: ['Yes, from Cargo configuration', 'No, only directories named `target`', 'Yes, through `cargo metadata`'] },
+    { topic: 'Selects by last build and size', cells: ['No', 'Only by directory timestamps', 'Yes, `--keep-days` and `--keep-size`'] },
+    { topic: 'Shared target directories', cells: ['Cleaned for every project that uses them', 'Deleted when found', 'Never deleted as a whole'] },
+    { topic: 'Preview before deleting', cells: ['`--dry-run`', 'Only by running `find` without `-exec`', '`--dry-run`, required unless `--yes` or `--interactive`'] },
+    { topic: 'Partial clean', cells: ['`--doc`, `--release`, `--profile`, `-p`', 'No', '`incremental/` and `doc/` of active targets'] },
+    { topic: 'Needs an install', cells: ['No, part of Cargo', 'No', 'Yes, one binary'] },
+  ]}
+/>
+
+## When something else fits better
+
+- **One project you are working on.** `cargo clean` in that project does the job, and its
+  options select a profile, a package or only the docs.
+- **Everything should go, including active projects.** cargo-broom keeps recent targets on
+  purpose; `cargo clean` per project or deleting the directories removes them without a policy.
+- **Nothing may be installed.** A `find` command needs no binary, but it also cannot tell a
+  shared or overridden target from a project's own, and it ignores builds in progress.
+
+## When cargo-broom fits
+
+- Many Rust projects live below one directory, and only the ones nobody has built for a while
+  should lose their build output.
+- Some projects share a target directory or override it, and those must not disappear for all
+  of them at once.
+- The cleanup runs on a schedule or from an AI agent, and every deletion should need an explicit
+  flag. See [Safety rules](../safety/) and [With AI agents](../ai-agents/).

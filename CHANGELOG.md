@@ -8,8 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Docs:** a guide that compares cargo-broom with `cargo clean` and a `find` script, and says
+  when those fit better.
+  Details: [Alternatives](https://casoon.github.io/broom/docs/guides/alternatives/).
 - **Pages:** the project site uses the current shared theme (0.27.0).
-
 
 ## [0.2.1] - 2026-12-07
 

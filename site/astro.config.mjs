@@ -20,6 +20,7 @@ export default defineConfig({
       repo: 'casoon/broom',
       version,
       license: 'MIT',
+      casoon: { path: '/tool-engineering/', label: 'Tool Engineering' },
       packages: [
         { label: 'crates.io', href: 'https://crates.io/crates/cargo-broom' },
         { label: 'docs.rs', href: 'https://docs.rs/cargo-broom' },
