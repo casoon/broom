@@ -37,3 +37,7 @@ rustc-stable-hash = "0.1"
 
 [dev-dependencies]
 filetime = "0.2.29"
+
+# Profile dist builds release archives with (see dist-workspace.toml).
+[profile.dist]
+inherits = "release"
