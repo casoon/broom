@@ -6,7 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-15
+
 ### Changed
+
+- **Install:** releases are built with dist and ship an installer for macOS and Linux
+  (`cargo-broom-installer.sh`) and one for Windows (`cargo-broom-installer.ps1`), plus Windows
+  arm64 binaries. The installers verify the checksum and install into `~/.cargo/bin` instead
+  of `/usr/local/bin` or `~/bin`; `CARGO_BROOM_UNMANAGED_INSTALL` replaces `INSTALL_DIR`. The
+  old `install.sh` URL keeps working and runs the new installer.
+  Details: [Installation](https://casoon.github.io/broom/docs/getting-started/installation/).
 
 - **Docs:** a guide that compares cargo-broom with `cargo clean` and a `find` script, and says
   when those fit better.
@@ -96,7 +105,8 @@ Initial release.
   surfaced as a size-over-time comparison in reports.
 - `broom.toml` / `~/.config/cargo-broom/config.toml` configuration file support.
 
-[Unreleased]: https://github.com/casoon/broom/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/casoon/broom/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/casoon/broom/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/casoon/broom/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/casoon/broom/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/casoon/broom/releases/tag/v0.1.0

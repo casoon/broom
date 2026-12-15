@@ -6,14 +6,23 @@ order: 1
 
 ## Prebuilt binary
 
+macOS and Linux (aarch64 and x86_64):
+
 ```sh
-curl -fsSL https://raw.githubusercontent.com/casoon/broom/main/install.sh | bash
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/casoon/broom/releases/latest/download/cargo-broom-installer.sh | sh
 ```
 
-The script downloads the release binary for your platform (macOS or Linux, aarch64 or
-x86_64), verifies its SHA-256 checksum and installs it to `/usr/local/bin`, or `~/bin` if
-that is not writable. `INSTALL_DIR` chooses another directory and `CARGO_BROOM_VERSION`
-pins a release such as `v0.2.0`. Windows binaries are attached to each
+Windows (x64 and arm64), in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/casoon/broom/releases/latest/download/cargo-broom-installer.ps1 | iex"
+```
+
+The installer downloads the release archive for your platform, verifies its SHA-256 checksum
+and installs `cargo-broom` into `~/.cargo/bin`, next to Cargo itself. If that directory is not
+on `PATH` yet, it adds it. `CARGO_BROOM_UNMANAGED_INSTALL=<dir>` installs into another
+directory and leaves `PATH` alone. To pin a release, replace `latest/download` in the URL with
+`download/v0.3.0`. All archives are attached to each
 [GitHub release](https://github.com/casoon/broom/releases).
 
 To verify a download by hand:

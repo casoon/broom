@@ -23,16 +23,22 @@ size policies, dry runs, interactive selection, and machine-readable reports.
 
 ## Quick start
 
-Install a prebuilt binary (macOS, Linux; the installer verifies the SHA-256 checksum):
+Install a prebuilt binary on macOS or Linux (arm64 and x86_64):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/casoon/broom/main/install.sh | bash
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/casoon/broom/releases/latest/download/cargo-broom-installer.sh | sh
 ```
 
-It installs to `/usr/local/bin`, or `~/bin` if that is not writable; set
-`INSTALL_DIR` to choose another directory and `CARGO_BROOM_VERSION` (for example
-`v0.2.0`) to pin a release. Windows binaries are on the
-[releases page](https://github.com/casoon/broom/releases).
+On Windows (x64 and arm64), in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/casoon/broom/releases/latest/download/cargo-broom-installer.ps1 | iex"
+```
+
+Both installers verify the SHA-256 checksum and put `cargo-broom` into `~/.cargo/bin`, next to
+Cargo itself, adding that directory to `PATH` if it is missing. Set
+`CARGO_BROOM_UNMANAGED_INSTALL=<dir>` to install into another directory without touching
+`PATH`. To pin a release, replace `latest/download` with `download/v0.3.0`.
 
 Or build from source:
 

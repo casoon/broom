@@ -207,9 +207,9 @@ gh attestation verify cargo-broom-aarch64-apple-darwin.tar.gz --repo casoon/broo
     index="05"
     eyebrow="Installation"
     title="Fertiges Binary oder Build von crates.io"
-    lead="Das Installationsskript lädt das Archiv für die eigene Plattform aus dem GitHub-Release, vergleicht die SHA-256-Prüfsumme und installiert `cargo-broom` nach `/usr/local/bin` oder `~/bin`. `cargo install cargo-broom` baut es stattdessen aus dem Quelltext."
+    lead="Das Installationsskript lädt das Archiv für die eigene Plattform aus dem GitHub-Release, vergleicht die SHA-256-Prüfsumme und installiert `cargo-broom` nach `~/.cargo/bin`, unter macOS, Linux und Windows. `cargo install cargo-broom` baut es stattdessen aus dem Quelltext."
     points={[
-      '`CARGO_BROOM_VERSION` legt ein Release fest, `INSTALL_DIR` das Zielverzeichnis.',
+      '`CARGO_BROOM_UNMANAGED_INSTALL` wählt ein anderes Verzeichnis und lässt `PATH` unverändert.',
       'Jedes Archiv lässt sich auf den Workflow-Lauf zurückführen, der es gebaut hat.',
     ]}
     links={[{ label: 'Installation (englisch)', href: url('docs/getting-started/installation/') }]}

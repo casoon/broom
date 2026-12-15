@@ -23,7 +23,13 @@ export const hero = {
 export const install = [
   {
     label: 'installer',
-    command: 'curl -fsSL https://raw.githubusercontent.com/casoon/broom/main/install.sh | bash',
+    command:
+      "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/casoon/broom/releases/latest/download/cargo-broom-installer.sh | sh",
+  },
+  {
+    label: 'windows',
+    command:
+      'powershell -ExecutionPolicy Bypass -c "irm https://github.com/casoon/broom/releases/latest/download/cargo-broom-installer.ps1 | iex"',
   },
   { label: 'cargo', command: 'cargo install cargo-broom' },
 ];
