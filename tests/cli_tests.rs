@@ -1,4 +1,6 @@
-use broom::commands::{Command, DoctorArgs, InspectArgs, RegistryArgs, ToolchainsArgs};
+use broom::commands::{
+    Command, DoctorArgs, InspectArgs, RegistryArgs, SubcommandOptions, ToolchainsArgs,
+};
 use broom::discover::{DiscoverOptions, discover_targets};
 use broom::level_a::{LevelAOptions, clean_coarse, should_clean_coarse};
 use broom::level_b::{LevelBOptions, clean_fine};
@@ -244,6 +246,7 @@ fn test_clean_incremental_and_doc() {
 fn test_command_inspect_and_doctor() {
     isolate_env();
     let ws = create_temp_workspace("cmd");
+    let discover = DiscoverOptions::default();
 
     let mut out_inspect = Vec::new();
     let inspect_cmd = Command::Inspect(InspectArgs {
@@ -251,11 +254,15 @@ fn test_command_inspect_and_doctor() {
     });
     inspect_cmd
         .run(
-            OutputFormat::Tty,
-            ColorMode::Never,
-            true,
-            false,
-            false,
+            SubcommandOptions {
+                default_root: None,
+                discover: &discover,
+                output_format: OutputFormat::Tty,
+                color_mode: ColorMode::Never,
+                dry_run: true,
+                auto_confirm: false,
+                details: false,
+            },
             &mut out_inspect,
         )
         .unwrap();
@@ -269,11 +276,15 @@ fn test_command_inspect_and_doctor() {
     });
     doctor_cmd
         .run(
-            OutputFormat::Tty,
-            ColorMode::Never,
-            true,
-            false,
-            false,
+            SubcommandOptions {
+                default_root: None,
+                discover: &discover,
+                output_format: OutputFormat::Tty,
+                color_mode: ColorMode::Never,
+                dry_run: true,
+                auto_confirm: false,
+                details: false,
+            },
             &mut out_doctor,
         )
         .unwrap();
@@ -287,6 +298,7 @@ fn test_command_inspect_and_doctor() {
 fn test_command_registry_and_toolchains() {
     isolate_env();
     let ws = create_temp_workspace("reg_tc");
+    let discover = DiscoverOptions::default();
 
     let mut out_reg = Vec::new();
     let reg_cmd = Command::Registry(RegistryArgs {
@@ -294,11 +306,15 @@ fn test_command_registry_and_toolchains() {
     });
     reg_cmd
         .run(
-            OutputFormat::Tty,
-            ColorMode::Never,
-            true,
-            false,
-            false,
+            SubcommandOptions {
+                default_root: None,
+                discover: &discover,
+                output_format: OutputFormat::Tty,
+                color_mode: ColorMode::Never,
+                dry_run: true,
+                auto_confirm: false,
+                details: false,
+            },
             &mut out_reg,
         )
         .unwrap();
@@ -311,11 +327,15 @@ fn test_command_registry_and_toolchains() {
     });
     tc_cmd
         .run(
-            OutputFormat::Tty,
-            ColorMode::Never,
-            true,
-            false,
-            false,
+            SubcommandOptions {
+                default_root: None,
+                discover: &discover,
+                output_format: OutputFormat::Tty,
+                color_mode: ColorMode::Never,
+                dry_run: true,
+                auto_confirm: false,
+                details: false,
+            },
             &mut out_tc,
         )
         .unwrap();
@@ -912,4 +932,204 @@ fn no_cache_fallback_without_keep_size_below_it_or_with_coarse_only() {
 
         let _ = fs::remove_dir_all(ws);
     }
+}
+
+#[test]
+fn cli_inspect_respects_skip_and_config_root_path() {
+    isolate_env();
+    let parent = create_temp_parent("subcmd_filters");
+    for name in ["keep-me", "skip-me"] {
+        let dir = parent.join(name);
+        create_crate(&dir, name, None);
+        fs::create_dir_all(dir.join("target")).unwrap();
+        fs::write(dir.join("target/artifact"), "data").unwrap();
+    }
+
+    let config_path = parent.join("broom.toml");
+    fs::write(
+        &config_path,
+        format!(
+            "root_path = '{}'\nskip = ['skip-me']\n",
+            parent.display().to_string().replace('\\', "\\\\")
+        ),
+    )
+    .unwrap();
+
+    let output = cargo_broom_command()
+        .args(["inspect", "--format", "json", "--config"])
+        .arg(&config_path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let targets: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let targets = targets.as_array().unwrap();
+    assert_eq!(targets.len(), 1, "{targets:#?}");
+    assert_eq!(targets[0]["project_name"], "keep-me");
+
+    let _ = fs::remove_dir_all(&parent);
+}
+
+#[test]
+fn cli_budget_and_doctor_json_include_detailed_entries() {
+    isolate_env();
+    let parent = create_temp_parent("json_parity");
+    for (name, size) in [("small-crate", 100usize), ("big-crate", 5000)] {
+        let dir = parent.join(name);
+        create_crate(&dir, name, None);
+        fs::create_dir_all(dir.join("target")).unwrap();
+        fs::write(dir.join("target/artifact"), vec![0u8; size]).unwrap();
+    }
+
+    let budget_out = cargo_broom_command()
+        .args(["budget", "--limit", "1KB", "--format", "json"])
+        .arg(&parent)
+        .output()
+        .unwrap();
+    assert!(
+        budget_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&budget_out.stderr)
+    );
+    let budget: serde_json::Value = serde_json::from_slice(&budget_out.stdout).unwrap();
+    let contributors = budget["top_contributors"].as_array().unwrap();
+    assert_eq!(contributors.len(), 2, "{budget:#?}");
+    assert_eq!(contributors[0]["project_name"], "big-crate");
+    assert_eq!(contributors[0]["size_bytes"], 5000);
+    assert_eq!(contributors[1]["project_name"], "small-crate");
+
+    // Global CARGO_TARGET_DIR alone must NOT trigger a false-positive local config override finding.
+    let global_target = parent.join("global-target");
+    fs::create_dir_all(&global_target).unwrap();
+
+    let doctor_clean = cargo_broom_command()
+        .env("CARGO_TARGET_DIR", &global_target)
+        .args(["doctor", "--format", "json"])
+        .arg(&parent)
+        .output()
+        .unwrap();
+    assert!(
+        doctor_clean.status.success(),
+        "{}",
+        String::from_utf8_lossy(&doctor_clean.stderr)
+    );
+    let doctor_clean_json: serde_json::Value =
+        serde_json::from_slice(&doctor_clean.stdout).unwrap();
+    assert_eq!(
+        doctor_clean_json["diagnostics_findings"], 0,
+        "global CARGO_TARGET_DIR alone should not warn: {doctor_clean_json:#?}"
+    );
+
+    // An actual local `.cargo/config.toml` `[build].target-dir` alongside global CARGO_TARGET_DIR
+    // MUST still be reported.
+    let override_target = parent.join("override-target");
+    fs::create_dir_all(&override_target).unwrap();
+    create_crate(
+        &parent.join("overridden"),
+        "overridden",
+        Some("[build]\ntarget-dir = \"../override-target\"\n"),
+    );
+
+    let doctor_out = cargo_broom_command()
+        .env("CARGO_TARGET_DIR", &global_target)
+        .args(["doctor", "--format", "json"])
+        .arg(&parent)
+        .output()
+        .unwrap();
+    assert!(
+        doctor_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&doctor_out.stderr)
+    );
+    let doctor: serde_json::Value = serde_json::from_slice(&doctor_out.stdout).unwrap();
+    assert_eq!(doctor["diagnostics_findings"], 1, "{doctor:#?}");
+    let findings = doctor["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["kind"], "target_override");
+    assert_eq!(findings[0]["severity"], "warning");
+
+    let _ = fs::remove_dir_all(&parent);
+}
+
+#[test]
+fn cli_registry_next_step_includes_root_path() {
+    isolate_env();
+    let parent = create_temp_parent("reg_next_step");
+    let cargo_home = parent.join("cargo-home");
+    let cache_dir = cargo_home.join("registry/cache/index.crates.io-test");
+    fs::create_dir_all(&cache_dir).unwrap();
+    fs::write(cache_dir.join("unused-pkg-1.0.0.crate"), b"fake crate").unwrap();
+
+    let scan_root = parent.join("projects");
+    fs::create_dir_all(&scan_root).unwrap();
+
+    let output = cargo_broom_command()
+        .env("CARGO_HOME", &cargo_home)
+        .args(["registry", "--dry-run", "--color", "never"])
+        .arg(&scan_root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains(&format!("cargo broom registry -y {}", scan_root.display())),
+        "{stdout}"
+    );
+
+    let _ = fs::remove_dir_all(&parent);
+}
+
+#[test]
+fn cli_registry_cleans_unreferenced_cache_and_src_only() {
+    isolate_env();
+    let parent = create_temp_parent("reg_cache_and_src");
+    let cargo_home = parent.join("cargo-home");
+    let cache_dir = cargo_home.join("registry/cache/index.crates.io-test");
+    let src_dir = cargo_home.join("registry/src/index.crates.io-test");
+    fs::create_dir_all(&cache_dir).unwrap();
+    fs::create_dir_all(src_dir.join("active-pkg-1.0.0")).unwrap();
+    fs::create_dir_all(src_dir.join("unused-pkg-2.0.0")).unwrap();
+
+    fs::write(cache_dir.join("active-pkg-1.0.0.crate"), b"keep").unwrap();
+    fs::write(cache_dir.join("unused-pkg-2.0.0.crate"), b"drop-cache").unwrap();
+    fs::write(src_dir.join("active-pkg-1.0.0/lib.rs"), b"keep").unwrap();
+    fs::write(src_dir.join("unused-pkg-2.0.0/lib.rs"), b"drop-src").unwrap();
+
+    let scan_root = parent.join("projects");
+    fs::create_dir_all(&scan_root).unwrap();
+    fs::write(
+        scan_root.join("Cargo.lock"),
+        "[[package]]\nname = \"active-pkg\"\nversion = \"1.0.0\"\n",
+    )
+    .unwrap();
+
+    let output = cargo_broom_command()
+        .env("CARGO_HOME", &cargo_home)
+        .args(["registry", "-y", "--format", "json"])
+        .arg(&scan_root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["unreferenced_crates_count"], 1, "{json:#?}");
+    assert_eq!(json["unreferenced_src_dirs_count"], 1, "{json:#?}");
+    assert_eq!(json["total_reclaimed_bytes"], 18);
+
+    assert!(cache_dir.join("active-pkg-1.0.0.crate").exists());
+    assert!(src_dir.join("active-pkg-1.0.0").exists());
+    assert!(!cache_dir.join("unused-pkg-2.0.0.crate").exists());
+    assert!(!src_dir.join("unused-pkg-2.0.0").exists());
+
+    let _ = fs::remove_dir_all(&parent);
 }

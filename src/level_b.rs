@@ -55,6 +55,9 @@ impl Default for LevelBOptions {
 struct FingerprintEntry {
     pub path: PathBuf,
     pub crate_name: String,
+    /// JSON file stem (e.g. `lib-mycrate`, `bin-mycrate`, `test-lib-mycrate`), so distinct
+    /// target kinds of the same crate are not treated as duplicates of one another.
+    pub kind: String,
     pub hash: String,
     pub mtime: SystemTime,
     /// The `rustc` field from the entry's own fingerprint JSON file: a hash of the
@@ -77,6 +80,22 @@ pub fn clean_fine(
     options: &LevelBOptions,
     dry_run: bool,
 ) -> Result<FingerprintSummary> {
+    let toolchain_hashes = if options.experimental_fingerprints {
+        resolve_toolchain_rustc_hashes(options)?
+    } else {
+        None
+    };
+    clean_fine_with_hashes(target, options, &toolchain_hashes, dry_run)
+}
+
+/// Variant of [`clean_fine`] that accepts pre-resolved toolchain rustc hashes so a
+/// multi-project run invokes `rustup`/`rustc` at most once instead of once per project.
+pub fn clean_fine_with_hashes(
+    target: &ProjectTarget,
+    options: &LevelBOptions,
+    toolchain_hashes: &Option<HashSet<u64>>,
+    dry_run: bool,
+) -> Result<FingerprintSummary> {
     let target_dir = &target.target_path;
     if !target_dir.exists() {
         return Ok(FingerprintSummary {
@@ -89,16 +108,6 @@ pub fn clean_fine(
     }
 
     let mut files_to_remove: HashSet<PathBuf> = HashSet::new();
-
-    // `Some(hashes)` when --toolchains or --installed selects specific toolchains to
-    // keep: any fingerprint whose rustc hash isn't in this set is stale regardless of
-    // age. `None` disables toolchain-based filtering entirely (pure age/duplicate
-    // heuristics, the pre-existing behavior).
-    let toolchain_hashes = if options.experimental_fingerprints {
-        resolve_toolchain_rustc_hashes(options)?
-    } else {
-        None
-    };
 
     // Clean target/doc if --clean-doc is requested
     if options.clean_doc {
@@ -176,11 +185,12 @@ pub fn clean_fine(
 
         total_fingerprints += entries.len();
 
-        // Group fingerprints by crate name
-        let mut grouped: BTreeMap<String, Vec<FingerprintEntry>> = BTreeMap::new();
+        // Group fingerprints by (crate name, target kind) so e.g. a newer `bin` or `test`
+        // fingerprint never evicts a still-active `lib` fingerprint of the same crate.
+        let mut grouped: BTreeMap<(String, String), Vec<FingerprintEntry>> = BTreeMap::new();
         for entry in entries {
             grouped
-                .entry(entry.crate_name.clone())
+                .entry((entry.crate_name.clone(), entry.kind.clone()))
                 .or_default()
                 .push(entry);
         }
@@ -194,7 +204,7 @@ pub fn clean_fine(
                     .duration_since(fp.mtime)
                     .map(|e| e >= age_threshold)
                     .unwrap_or(false);
-                let is_toolchain_mismatch = is_toolchain_stale(fp, &toolchain_hashes);
+                let is_toolchain_mismatch = is_toolchain_stale(fp, toolchain_hashes);
                 if is_old || is_toolchain_mismatch {
                     stale_fingerprints += 1;
                     collect_stale_artifacts(&profile, fp, &mut files_to_remove);
@@ -205,7 +215,7 @@ pub fn clean_fine(
                 // Keep newest fingerprint (index 0) unless it no longer matches a kept
                 // toolchain; mark all older ones as stale regardless.
                 for (i, fp) in crate_fps.iter().enumerate() {
-                    let is_toolchain_mismatch = is_toolchain_stale(fp, &toolchain_hashes);
+                    let is_toolchain_mismatch = is_toolchain_stale(fp, toolchain_hashes);
                     if i > 0 || is_toolchain_mismatch {
                         stale_fingerprints += 1;
                         collect_stale_artifacts(&profile, fp, &mut files_to_remove);
@@ -315,7 +325,7 @@ fn installed_toolchain_names() -> Option<Vec<String>> {
 /// `None` if neither is set (toolchain-based filtering disabled). A fingerprint's
 /// build script output can carry a `rustc` hash of `0`; that is always kept, mirroring
 /// `cargo-sweep`.
-fn resolve_toolchain_rustc_hashes(options: &LevelBOptions) -> Result<Option<HashSet<u64>>> {
+pub fn resolve_toolchain_rustc_hashes(options: &LevelBOptions) -> Result<Option<HashSet<u64>>> {
     if options.toolchains.is_empty() && !options.installed {
         return Ok(None);
     }
@@ -415,7 +425,7 @@ fn parse_fingerprint_dir(fp_dir: &Path) -> Result<Vec<FingerprintEntry>> {
                     entry_path.display()
                 )
             })?;
-            let rustc_hash = load_fingerprint_json(&entry_path).with_context(|| {
+            let (rustc_hash, kind) = load_fingerprint_json(&entry_path).with_context(|| {
                 format!(
                     "unreadable or unsupported fingerprint JSON in: {}",
                     entry_path.display()
@@ -427,6 +437,7 @@ fn parse_fingerprint_dir(fp_dir: &Path) -> Result<Vec<FingerprintEntry>> {
             entries.push(FingerprintEntry {
                 path: entry_path,
                 crate_name: crate_name_str,
+                kind,
                 hash: hash_str,
                 mtime,
                 rustc_hash,
@@ -437,19 +448,24 @@ fn parse_fingerprint_dir(fp_dir: &Path) -> Result<Vec<FingerprintEntry>> {
     Ok(entries)
 }
 
-/// Loads the `rustc` field from the fingerprint dir's `.json` file, validating that
-/// this is really a Cargo fingerprint entry rather than a directory that merely
-/// matches the `<crate>-<hash>` naming pattern by coincidence. Mirrors
-/// `cargo-sweep`'s `Fingerprint::load`: cargo does not fix the JSON file's name
+/// Loads the `rustc` field and JSON file stem (target kind) from the fingerprint dir's
+/// `.json` file, validating that this is really a Cargo fingerprint entry rather than a
+/// directory that merely matches the `<crate>-<hash>` naming pattern by coincidence.
+/// Mirrors `cargo-sweep`'s `Fingerprint::load`: cargo does not fix the JSON file's name
 /// (`lib-<crate>.json`, `bin-<crate>.json`, `run-build-script-<crate>.json`, ...), so
 /// this reads the first `.json` file found that parses successfully.
-fn load_fingerprint_json(fingerprint_dir: &Path) -> Result<u64> {
+fn load_fingerprint_json(fingerprint_dir: &Path) -> Result<(u64, String)> {
     for entry in fs::read_dir(fingerprint_dir)? {
         let path = entry?.path();
         if path.extension().is_some_and(|ext| ext == "json") {
             let contents = fs::read_to_string(&path)?;
             if let Ok(fingerprint) = serde_json::from_str::<Fingerprint>(&contents) {
-                return Ok(fingerprint.rustc);
+                let kind = path
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
+                return Ok((fingerprint.rustc, kind));
             }
         }
     }
@@ -487,47 +503,36 @@ fn compute_dir_mtime(dir: &Path) -> SystemTime {
     latest
 }
 
+/// True when `file_name` carries `-<hash>` as a complete Cargo hash segment (followed
+/// by end-of-string or a file extension `.`), rather than matching an arbitrary substring.
+fn artifact_matches_hash(file_name: &str, hash: &str) -> bool {
+    let mut rest = file_name;
+    while let Some(pos) = rest.find('-') {
+        let after_dash = &rest[pos + 1..];
+        if let Some(tail) = after_dash.strip_prefix(hash)
+            && (tail.is_empty() || tail.starts_with('.'))
+        {
+            return true;
+        }
+        rest = after_dash;
+    }
+    false
+}
+
 fn collect_stale_artifacts(profile: &Path, fp: &FingerprintEntry, out: &mut HashSet<PathBuf>) {
     out.insert(fp.path.clone());
 
-    // Check profile/deps/
-    let deps_dir = profile.join("deps");
-    if deps_dir.exists()
-        && let Ok(entries) = fs::read_dir(&deps_dir)
-    {
-        for entry in entries.filter_map(|e| e.ok()) {
-            let p = entry.path();
-            let file_name = p.file_name().unwrap_or_default().to_string_lossy();
-            if file_name.contains(&fp.hash) {
-                out.insert(p);
-            }
-        }
-    }
-
-    // Check profile/build/
-    let build_dir = profile.join("build");
-    if build_dir.exists()
-        && let Ok(entries) = fs::read_dir(&build_dir)
-    {
-        for entry in entries.filter_map(|e| e.ok()) {
-            let p = entry.path();
-            let file_name = p.file_name().unwrap_or_default().to_string_lossy();
-            if file_name.contains(&fp.hash) {
-                out.insert(p);
-            }
-        }
-    }
-
-    // Check profile/native/
-    let native_dir = profile.join("native");
-    if native_dir.exists()
-        && let Ok(entries) = fs::read_dir(&native_dir)
-    {
-        for entry in entries.filter_map(|e| e.ok()) {
-            let p = entry.path();
-            let file_name = p.file_name().unwrap_or_default().to_string_lossy();
-            if file_name.contains(&fp.hash) {
-                out.insert(p);
+    for sub in ["deps", "build", "native"] {
+        let dir = profile.join(sub);
+        if dir.exists()
+            && let Ok(entries) = fs::read_dir(&dir)
+        {
+            for entry in entries.filter_map(|e| e.ok()) {
+                let p = entry.path();
+                let file_name = p.file_name().unwrap_or_default().to_string_lossy();
+                if artifact_matches_hash(&file_name, &fp.hash) {
+                    out.insert(p);
+                }
             }
         }
     }
@@ -535,12 +540,20 @@ fn collect_stale_artifacts(profile: &Path, fp: &FingerprintEntry, out: &mut Hash
 
 fn is_test_binary(path: &Path) -> bool {
     let file_name = path.file_name().unwrap_or_default().to_string_lossy();
-    // Test binaries in deps/ usually look like `my_test-1234567890abcdef` without extension
-    if path.extension().is_none() && file_name.contains('-') {
-        let is_exec = is_executable(path);
-        return is_exec;
+    #[cfg(windows)]
+    {
+        return file_name
+            .strip_suffix(".exe")
+            .is_some_and(|stem| stem.contains('-'));
     }
-    false
+    #[cfg(not(windows))]
+    {
+        // Test binaries in deps/ usually look like `my_test-1234567890abcdef` without extension
+        if path.extension().is_none() && file_name.contains('-') {
+            return is_executable(path);
+        }
+        false
+    }
 }
 
 #[cfg(unix)]
@@ -552,9 +565,9 @@ fn is_executable(path: &Path) -> bool {
     false
 }
 
-#[cfg(not(unix))]
+#[cfg(all(not(unix), not(windows)))]
 fn is_executable(_path: &Path) -> bool {
-    true
+    false
 }
 
 #[cfg(test)]
@@ -594,6 +607,7 @@ mod tests {
             size_bytes: 0,
             last_modified: SystemTime::now(),
             has_target_override: false,
+            has_local_target_override: false,
             owner_count: 1,
         }
     }
@@ -880,7 +894,10 @@ mod tests {
     fn load_fingerprint_json_reads_rustc_field() {
         let dir = unique_dir("json_valid");
         fs::write(dir.join("lib-mycrate.json"), r#"{"rustc":12345}"#).unwrap();
-        assert_eq!(load_fingerprint_json(&dir).unwrap(), 12345);
+        assert_eq!(
+            load_fingerprint_json(&dir).unwrap(),
+            (12345, "lib-mycrate".to_string())
+        );
     }
 
     #[test]
@@ -891,7 +908,10 @@ mod tests {
         let dir = unique_dir("json_extra_fields");
         let real_shaped_json = r#"{"rustc":2179919275645516985,"features":"[\"default\"]","declared_features":"[\"default\"]","target":6810695588070812737,"profile":5347358027863023418,"path":4770492767391667477,"deps":[[1,"dep",false,2]],"local":[{"CheckDepInfo":{"dep_info":"debug/.fingerprint/x/dep-lib-x","checksum":false}}],"rustflags":[],"config":8247474407144887393,"compile_kind":0}"#;
         fs::write(dir.join("lib-mycrate.json"), real_shaped_json).unwrap();
-        assert_eq!(load_fingerprint_json(&dir).unwrap(), 2179919275645516985);
+        assert_eq!(
+            load_fingerprint_json(&dir).unwrap(),
+            (2179919275645516985, "lib-mycrate".to_string())
+        );
     }
 
     #[test]
@@ -982,5 +1002,66 @@ mod tests {
             kept.exists(),
             "fingerprint matching the current toolchain must survive"
         );
+    }
+
+    #[test]
+    fn artifact_matches_hash_requires_segment_boundary() {
+        assert!(artifact_matches_hash("libfoo-12345678.rlib", "12345678"));
+        assert!(artifact_matches_hash("foo-12345678", "12345678"));
+        assert!(artifact_matches_hash("foo-12345678.exe", "12345678"));
+        assert!(!artifact_matches_hash(
+            "libfoo-12345678abcdef00.rlib",
+            "12345678"
+        ));
+        assert!(!artifact_matches_hash("foo12345678.rlib", "12345678"));
+        assert!(!artifact_matches_hash(
+            "libfoo-aa12345678bb.rlib",
+            "12345678"
+        ));
+    }
+
+    #[test]
+    fn clean_fine_keeps_distinct_target_kinds_for_same_crate() {
+        let root = unique_dir("distinct_kinds");
+        let target_dir = root.join("target");
+
+        // `lib-mycrate` is older than `bin-mycrate`, but both are within keep_days
+        // and represent distinct Cargo target kinds, so neither may evict the other.
+        let lib_fp = make_fingerprint(
+            &target_dir,
+            "mycrate",
+            "1111111111111111",
+            days_ago(5),
+            DEFAULT_RUSTC_HASH,
+        );
+        let bin_fp = make_fingerprint(
+            &target_dir,
+            "mycrate",
+            "2222222222222222",
+            days_ago(1),
+            DEFAULT_RUSTC_HASH,
+        );
+        fs::rename(
+            bin_fp.join("lib-mycrate.json"),
+            bin_fp.join("bin-mycrate.json"),
+        )
+        .unwrap();
+        set_mtime(&bin_fp.join("bin-mycrate.json"), days_ago(1));
+        set_mtime(&bin_fp, days_ago(1));
+
+        let target = make_project_target(&root);
+        let options = LevelBOptions {
+            keep_days: 14,
+            experimental_fingerprints: true,
+            ..Default::default()
+        };
+        let summary = clean_fine(&target, &options, false).unwrap();
+
+        assert_eq!(summary.stale_fingerprints, 0);
+        assert!(
+            lib_fp.exists(),
+            "lib fingerprint must not be evicted by bin"
+        );
+        assert!(bin_fp.exists(), "bin fingerprint must stay");
     }
 }

@@ -6,9 +6,48 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Registry:** `cargo broom registry` now also scans and cleans unreferenced extracted source
+  directories under `registry/src/<index>/<name>-<version>/` in addition to cached `.crate`
+  archives, and reports `unreferenced_src_dirs_count` in JSON output.
+- **Reports:** `doctor --format json` now includes the full `findings` array and
+  `budget --format json` now includes `top_contributors`.
+
 ### Changed
 
+- **Subcommands:** `inspect`, `doctor`, `budget`, `registry`, and `toolchains` now respect
+  `root_path` from `broom.toml` as well as `--hidden`, `--skip`, and `--ignore` (from both CLI
+  and config); `registry` and `toolchains` also skip `target/` directories while walking.
+- **Performance:** `discover_targets` now runs `cargo metadata` and directory sizing in
+  parallel (`std::thread::scope`, bounded to 8 workers) and computes directory stats only once
+  per unique canonical target directory instead of once per sharing project. On a tree with 89
+  projects sharing one ~13 GiB `CARGO_TARGET_DIR`, scan time drops from ~69s to ~5.7s.
+- **Performance:** toolchain rustc hashes are resolved lazily at most once per run instead of
+  once per project, and dry runs reuse the already computed Level B summary instead of walking
+  the target directory twice.
+- **Interactive:** candidates in `--interactive` are now sorted largest first.
+- **Safety:** `is_build_running` is re-checked right before deleting or pruning a target so a
+  build started after discovery or during the interactive prompt is skipped.
+- **Paths:** config, history, Cargo, and rustup path lookup now share centralized helpers with
+  `USERPROFILE` fallback on Windows and `XDG_CONFIG_HOME` / `XDG_STATE_HOME` support.
+- **Experimental fine:** fingerprints are grouped by `(crate_name, target_kind)` instead of
+  only `crate_name` so distinct target kinds (e.g. `lib` and `bin`) do not evict each other,
+  and artifact matching requires a `-<hash>` segment boundary.
+- **Toolchains:** `cargo broom toolchains` now matches channel names strictly (exact match or
+  `-` boundary) instead of loose substring checks.
 - **Pages:** the project site uses the current shared theme (0.30.4).
+
+### Fixed
+
+- **Doctor:** `target_override` no longer fires as a false positive when a target directory
+  differs from `<project>/target` solely due to the global `CARGO_TARGET_DIR` environment
+  variable; it now checks whether the project's own `.cargo/config[.toml]` explicitly sets
+  `build.target-dir`.
+- **Registry:** the `NextStep` command printed after `registry --dry-run` now includes the
+  scanned `root_path`.
+- **Windows:** `--tests-only` now checks for `*.exe` binaries with `-` in the stem instead of
+  treating every extensionless file in `deps/` as executable.
 
 
 ## [0.2.2] - 2026-12-15

@@ -28,15 +28,10 @@ pub struct HistoryTrend {
     pub current_total_bytes: u64,
 }
 
-/// `~/.local/state/cargo-broom/history.jsonl`, or `None` if `$HOME` is not set.
+/// `$XDG_STATE_HOME/cargo-broom/history.jsonl` (or `~/.local/state/cargo-broom/history.jsonl`),
+/// or `None` if neither state dir nor home directory can be determined.
 pub fn history_file_path() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|home| {
-        PathBuf::from(home)
-            .join(".local")
-            .join("state")
-            .join("cargo-broom")
-            .join("history.jsonl")
-    })
+    crate::config::state_dir().map(|dir| dir.join("history.jsonl"))
 }
 
 /// Reads existing history entries. Missing files return an empty history; unparseable

@@ -6,7 +6,7 @@
 tree and removes regenerable data without turning a routine cleanup into a risky
 filesystem operation.
 
-The current `0.2.0` codebase is a safety-first alpha. Conservative target cleanup,
+The current `0.2.2` codebase is a safety-first alpha. Conservative target cleanup,
 inspection, JSON reporting, and selective cache cleanup are available. Cargo
 fingerprint pruning remains experimental and is disabled by default.
 
@@ -38,7 +38,7 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/casoon/broom/relea
 Both installers verify the SHA-256 checksum and put `cargo-broom` into `~/.cargo/bin`, next to
 Cargo itself, adding that directory to `PATH` if it is missing. Set
 `CARGO_BROOM_UNMANAGED_INSTALL=<dir>` to install into another directory without touching
-`PATH`. To pin a release, replace `latest/download` with `download/v0.3.0`.
+`PATH`. To pin a release, replace `latest/download` with `download/v0.2.2`.
 
 Or build from source:
 
@@ -190,9 +190,10 @@ cargo broom registry ~/GitHub --yes
 ```
 
 The registry command scans `Cargo.lock` files below `DIR` and removes cached
-`.crate` archives whose name and version are not referenced there. Projects outside
-`DIR` are not considered. Cached archives can be downloaded again by Cargo, but a
-dry run over the broadest relevant project root is recommended.
+`.crate` archives (`registry/cache`) and extracted source directories (`registry/src`)
+whose name and version are not referenced there. Projects outside `DIR` are not
+considered. Cached archives and sources can be downloaded again by Cargo, but a dry run
+over the broadest relevant project root is recommended.
 
 ## Interactive and JSON output
 
@@ -217,7 +218,8 @@ errors are written to stderr.
 
 `--history` (or `history = true` in `broom.toml`) is an opt-in, off-by-default flag
 that appends each target's resulting size to a rolling 14-day JSON Lines log at
-`~/.local/state/cargo-broom/history.jsonl`, one line per target per run. Entries
+`$XDG_STATE_HOME/cargo-broom/history.jsonl` (default `~/.local/state/cargo-broom/history.jsonl`),
+one line per target per run. Entries
 older than 14 days are pruned automatically; dry runs are never recorded, since they
 do not reach the sizes they report.
 
@@ -237,7 +239,7 @@ The first applicable configuration source is used in this order:
 
 1. the file passed through `--config`;
 2. `./broom.toml`;
-3. `~/.config/cargo-broom/config.toml`.
+3. `$XDG_CONFIG_HOME/cargo-broom/config.toml` (default `~/.config/cargo-broom/config.toml`).
 
 An explicit file is not merged with the local or global file. Scalar CLI values
 take precedence; `ignore` and `skip` lists are combined. Invalid files and unknown

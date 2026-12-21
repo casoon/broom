@@ -6,8 +6,9 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use broom::commands::Command;
+use broom::commands::{Command, SubcommandOptions};
 use broom::config::BroomConfig;
+use broom::discover::DiscoverOptions;
 use broom::report::{OutputFormat, parse_size_string};
 use broom::{BroomRunnerOptions, run_broom};
 
@@ -178,24 +179,45 @@ pub fn run(mut cli: Cli, out: &mut dyn Write) -> Result<()> {
         CliColorChoice::Never => ColorMode::Never,
     };
 
+    let hidden = cli.hidden || config.hidden.unwrap_or(false);
+
+    let mut ignore = cli.ignore;
+    if let Some(cfg_ignore) = config.ignore {
+        ignore.extend(cfg_ignore);
+    }
+
+    let mut skip = cli.skip;
+    if let Some(cfg_skip) = config.skip {
+        skip.extend(cfg_skip);
+    }
+
+    let config_root = config.root_path.map(expand_tilde).transpose()?;
+
     let project_path = match cli.command.take() {
         Some(Command::Project(args)) => Some(args.path),
         Some(subcommand) => {
-            return subcommand.run(
+            let discover = DiscoverOptions {
+                hidden,
+                skip_patterns: skip,
+                ignore_patterns: ignore,
+            };
+            let opts = SubcommandOptions {
+                default_root: config_root.as_deref(),
+                discover: &discover,
                 output_format,
                 color_mode,
-                cli.dry_run,
-                cli.yes,
-                cli.details,
-                out,
-            );
+                dry_run: cli.dry_run,
+                auto_confirm: cli.yes,
+                details: cli.details,
+            };
+            return subcommand.run(opts, out);
         }
         None => None,
     };
 
     let root_path = project_path
         .or(cli.path)
-        .or(config.root_path)
+        .or(config_root)
         .unwrap_or_else(|| PathBuf::from("."));
     let root_path = expand_tilde(root_path)?;
 
@@ -214,17 +236,6 @@ pub fn run(mut cli: Cli, out: &mut dyn Write) -> Result<()> {
     let coarse_only = cli.coarse_only || config.coarse_only.unwrap_or(false);
     let trash = cli.trash || config.trash.unwrap_or(false);
     let history = cli.history || config.history.unwrap_or(false);
-    let hidden = cli.hidden || config.hidden.unwrap_or(false);
-
-    let mut ignore = cli.ignore;
-    if let Some(cfg_ignore) = config.ignore {
-        ignore.extend(cfg_ignore);
-    }
-
-    let mut skip = cli.skip;
-    if let Some(cfg_skip) = config.skip {
-        skip.extend(cfg_skip);
-    }
 
     let opts = BroomRunnerOptions {
         root_path,
@@ -259,14 +270,11 @@ fn expand_tilde(path: PathBuf) -> Result<PathBuf> {
         return Ok(path);
     };
     if path_str == "~" {
-        return std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .context("cannot expand `~`: HOME is not set");
+        return broom::config::home_dir().context("cannot expand `~`: HOME/USERPROFILE is not set");
     }
     if let Some(rest) = path_str.strip_prefix("~/") {
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .context("cannot expand `~`: HOME is not set")?;
+        let home =
+            broom::config::home_dir().context("cannot expand `~`: HOME/USERPROFILE is not set")?;
         return Ok(home.join(rest));
     }
     Ok(path)

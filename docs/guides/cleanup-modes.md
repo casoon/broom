@@ -74,10 +74,11 @@ as one each.
 
 ## Experimental fingerprint pruning
 
-`--experimental-fine` looks at `target/<profile>/.fingerprint`. Per crate it keeps the newest
-fingerprint and marks older duplicates as stale; a single fingerprint is stale when it is older
-than `--keep-days`, or, with `--toolchains`/`--installed`, when it was built by a toolchain you
-no longer keep. Stale fingerprints are removed together with their matching artifacts.
+`--experimental-fine` looks at `target/<profile>/.fingerprint`. Per crate and target kind (e.g.
+`lib`, `bin`, `test`) it keeps the newest fingerprint and marks older duplicates as stale; a
+single fingerprint is stale when it is older than `--keep-days`, or, with `--toolchains`/`--installed`,
+when it was built by a toolchain you no longer keep. Stale fingerprints are removed together with
+their matching artifacts.
 
 Every entry is checked against its fingerprint JSON. If that cannot be read, the project is
 reported as unsupported and nothing in it is pruned. Always review a dry run first:
@@ -89,8 +90,9 @@ cargo broom --dry-run --experimental-fine --installed ~/code
 
 ## Registry cache
 
-`cargo broom registry DIR` removes cached `.crate` archives from the Cargo registry cache whose
-name and version no `Cargo.lock` below `DIR` refers to. It needs `--dry-run` or `--yes`.
+`cargo broom registry DIR` removes cached `.crate` archives (`registry/cache`) and extracted
+source directories (`registry/src`) whose name and version no `Cargo.lock` below `DIR` refers to.
+It needs `--dry-run` or `--yes`.
 
 ```sh
 cargo broom registry ~/code --dry-run

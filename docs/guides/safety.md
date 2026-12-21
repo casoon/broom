@@ -26,7 +26,8 @@ it needs `--dry-run` or `--yes`.
 ## What it never removes
 
 - **Source code and manifests.** cargo-broom only removes Cargo build output inside target
-  directories, and, with the `registry` subcommand, cached `.crate` archives.
+  directories, and, with the `registry` subcommand, unreferenced `.crate` archives and extracted
+  crate sources in `~/.cargo/registry`.
 - **Shared target directories, wholesale.** When several projects resolve to the same target
   directory, for example through one global `CARGO_TARGET_DIR`, removing it because one of them
   is inactive would break the others. Such a target is never selected for a full removal.
@@ -37,7 +38,7 @@ it needs `--dry-run` or `--yes`.
   the workspace are skipped.
 - **A target that is being built.** Cargo holds a lock on `<target>/.cargo-lock` while it builds.
   If that lock is taken, the target is skipped entirely, at both cleanup levels, instead of
-  racing the build.
+  racing the build. The lock is also re-checked immediately before deletion.
 
 ## It fails instead of guessing
 

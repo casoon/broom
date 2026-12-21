@@ -21,7 +21,7 @@ use discover::{DiscoverOptions, discover_targets, is_build_running};
 use history::{HistoryEntry, HistoryTrend};
 use interactive::{CandidateTarget, prompt_interactive_selection};
 use level_a::{CoarseVerdict, LevelAOptions, clean_coarse, evaluate_coarse};
-use level_b::{LevelBOptions, clean_fine};
+use level_b::{LevelBOptions, clean_fine_with_hashes, resolve_toolchain_rustc_hashes};
 use report::{
     BroomReportSummary, CleaningLevel, OutputFormat, ProjectActionResult, format_bytes,
     render_report,
@@ -158,7 +158,7 @@ pub fn rerun_command(opts: &BroomRunnerOptions) -> String {
     parts.join(" ")
 }
 
-fn shell_quote(value: &str) -> String {
+pub(crate) fn shell_quote(value: &str) -> String {
     let plain = !value.is_empty()
         && value
             .chars()
@@ -247,6 +247,9 @@ pub fn run_broom(opts: BroomRunnerOptions, out: &mut dyn Write) -> Result<()> {
     let mut candidates = Vec::new();
     let mut skipped_count = 0;
     let mut results = Vec::new();
+    // Lazily resolved at most once across all Fine candidates so `--toolchains` /
+    // `--installed` do not spawn `rustup`/`rustc` per project (twice per run).
+    let mut cached_toolchain_hashes: Option<Option<std::collections::HashSet<u64>>> = None;
     for target in targets {
         if is_build_running(&target.target_path) {
             // A running `cargo build` holds this target directory's lock; deleting or
@@ -272,11 +275,30 @@ pub fn run_broom(opts: BroomRunnerOptions, out: &mut dyn Write) -> Result<()> {
             CleaningLevel::Skipped
         };
 
+        let mut dry_run_fine_summary = None;
         let reclaimable_bytes = match proposed_level {
             CleaningLevel::Coarse => target.size_bytes,
-            CleaningLevel::Fine => clean_fine(&target, fine_opts, true)
-                .map(|summary| summary.reclaimed_bytes)
-                .unwrap_or(0),
+            CleaningLevel::Fine => {
+                let hashes = match &cached_toolchain_hashes {
+                    Some(hashes) => hashes,
+                    None => {
+                        let resolved = if fine_opts.experimental_fingerprints {
+                            resolve_toolchain_rustc_hashes(fine_opts)?
+                        } else {
+                            None
+                        };
+                        cached_toolchain_hashes.insert(resolved)
+                    }
+                };
+                match clean_fine_with_hashes(&target, fine_opts, hashes, true) {
+                    Ok(summary) => {
+                        let bytes = summary.reclaimed_bytes;
+                        dry_run_fine_summary = Some(summary);
+                        bytes
+                    }
+                    Err(_) => 0,
+                }
+            }
             CleaningLevel::Skipped => 0,
         };
 
@@ -295,6 +317,7 @@ pub fn run_broom(opts: BroomRunnerOptions, out: &mut dyn Write) -> Result<()> {
                 target,
                 proposed_level,
                 reclaimable_bytes,
+                dry_run_fine_summary,
             });
         }
     }
@@ -341,6 +364,14 @@ pub fn run_broom(opts: BroomRunnerOptions, out: &mut dyn Write) -> Result<()> {
         let target = cand.target;
         progress.advance(idx as u64 + 1, &format!("Cleaning {}", target.project_name));
 
+        // Re-check the build lock right before mutating disk state: a build may have
+        // started between discovery (or the interactive prompt) and deletion.
+        if !opts.dry_run && is_build_running(&target.target_path) {
+            skipped_count += 1;
+            results.push(skipped_result(&target, "build started during run"));
+            continue;
+        }
+
         match cand.proposed_level {
             CleaningLevel::Coarse => match clean_coarse(&target, opts.dry_run, opts.trash) {
                 Ok(freed) => {
@@ -378,11 +409,20 @@ pub fn run_broom(opts: BroomRunnerOptions, out: &mut dyn Write) -> Result<()> {
                     });
                 }
             },
-            CleaningLevel::Fine => match clean_fine(&target, fine_opts, opts.dry_run) {
-                Ok(summary) => {
-                    if summary.unsupported_fingerprint_data {
-                        error_count += 1;
-                        results.push(ProjectActionResult {
+            CleaningLevel::Fine => {
+                let outcome = if opts.dry_run
+                    && let Some(summary) = cand.dry_run_fine_summary
+                {
+                    Ok(summary)
+                } else {
+                    let hashes = cached_toolchain_hashes.as_ref().unwrap_or(&None);
+                    clean_fine_with_hashes(&target, fine_opts, hashes, opts.dry_run)
+                };
+                match outcome {
+                    Ok(summary) => {
+                        if summary.unsupported_fingerprint_data {
+                            error_count += 1;
+                            results.push(ProjectActionResult {
                             project_name: target.project_name.clone(),
                             project_path: target.project_path.clone(),
                             target_path: target.target_path.clone(),
@@ -396,40 +436,41 @@ pub fn run_broom(opts: BroomRunnerOptions, out: &mut dyn Write) -> Result<()> {
                                     .to_string(),
                             ),
                         });
-                    } else {
-                        fine_count += 1;
-                        total_reclaimed += summary.reclaimed_bytes;
+                        } else {
+                            fine_count += 1;
+                            total_reclaimed += summary.reclaimed_bytes;
+                            results.push(ProjectActionResult {
+                                project_name: target.project_name.clone(),
+                                project_path: target.project_path.clone(),
+                                target_path: target.target_path.clone(),
+                                level: CleaningLevel::Fine,
+                                original_size_bytes: target.size_bytes,
+                                reclaimed_bytes: summary.reclaimed_bytes,
+                                details: format!(
+                                    "Fine clean (reclaimed {})",
+                                    format_bytes(summary.reclaimed_bytes)
+                                ),
+                                fingerprint_summary: Some(summary),
+                                error: None,
+                            });
+                        }
+                    }
+                    Err(err) => {
+                        error_count += 1;
                         results.push(ProjectActionResult {
                             project_name: target.project_name.clone(),
                             project_path: target.project_path.clone(),
                             target_path: target.target_path.clone(),
                             level: CleaningLevel::Fine,
                             original_size_bytes: target.size_bytes,
-                            reclaimed_bytes: summary.reclaimed_bytes,
-                            details: format!(
-                                "Fine clean (reclaimed {})",
-                                format_bytes(summary.reclaimed_bytes)
-                            ),
-                            fingerprint_summary: Some(summary),
-                            error: None,
+                            reclaimed_bytes: 0,
+                            details: "Error during fine clean".to_string(),
+                            fingerprint_summary: None,
+                            error: Some(err.to_string()),
                         });
                     }
                 }
-                Err(err) => {
-                    error_count += 1;
-                    results.push(ProjectActionResult {
-                        project_name: target.project_name.clone(),
-                        project_path: target.project_path.clone(),
-                        target_path: target.target_path.clone(),
-                        level: CleaningLevel::Fine,
-                        original_size_bytes: target.size_bytes,
-                        reclaimed_bytes: 0,
-                        details: "Error during fine clean".to_string(),
-                        fingerprint_summary: None,
-                        error: Some(err.to_string()),
-                    });
-                }
-            },
+            }
             CleaningLevel::Skipped => {
                 skipped_count += 1;
             }

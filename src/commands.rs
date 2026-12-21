@@ -2,9 +2,10 @@ use anyhow::Result;
 use clap::{Args, Subcommand};
 use runemark::ColorMode;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::budget_command::run_budget;
+use crate::discover::DiscoverOptions;
 use crate::doctor_command::run_doctor;
 use crate::inspect_command::run_inspect;
 use crate::registry_command::run_registry;
@@ -68,20 +69,33 @@ pub struct BudgetArgs {
     pub limit: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct SubcommandOptions<'a> {
+    pub default_root: Option<&'a Path>,
+    pub discover: &'a DiscoverOptions,
+    pub output_format: OutputFormat,
+    pub color_mode: ColorMode,
+    pub dry_run: bool,
+    pub auto_confirm: bool,
+    pub details: bool,
+}
+
 impl Command {
-    pub fn run(
-        self,
-        output_format: OutputFormat,
-        color_mode: ColorMode,
-        dry_run: bool,
-        auto_confirm: bool,
-        details: bool,
-        out: &mut dyn Write,
-    ) -> Result<()> {
+    pub fn run(self, opts: SubcommandOptions<'_>, out: &mut dyn Write) -> Result<()> {
+        let resolve_root = |path: Option<PathBuf>| -> PathBuf {
+            path.or_else(|| opts.default_root.map(Path::to_path_buf))
+                .unwrap_or_else(|| PathBuf::from("."))
+        };
         match self {
             Command::Inspect(args) => {
-                let root = args.path.unwrap_or_else(|| PathBuf::from("."));
-                run_inspect(&root, output_format, color_mode, out)
+                let root = resolve_root(args.path);
+                run_inspect(
+                    &root,
+                    opts.discover,
+                    opts.output_format,
+                    opts.color_mode,
+                    out,
+                )
             }
             Command::Project(args) => {
                 anyhow::bail!(
@@ -90,29 +104,43 @@ impl Command {
                 )
             }
             Command::Doctor(args) => {
-                let root = args.path.unwrap_or_else(|| PathBuf::from("."));
-                run_doctor(&root, output_format, color_mode, details, out)
-            }
-            Command::Registry(args) => {
-                let root = args.path.unwrap_or_else(|| PathBuf::from("."));
-                run_registry(
+                let root = resolve_root(args.path);
+                run_doctor(
                     &root,
-                    dry_run,
-                    auto_confirm,
-                    output_format,
-                    color_mode,
-                    details,
+                    opts.discover,
+                    opts.output_format,
+                    opts.color_mode,
+                    opts.details,
                     out,
                 )
             }
+            Command::Registry(args) => {
+                let root = resolve_root(args.path);
+                run_registry(&root, &opts, out)
+            }
             Command::Toolchains(args) => {
-                let root = args.path.unwrap_or_else(|| PathBuf::from("."));
-                run_toolchains(&root, output_format, color_mode, details, out)
+                let root = resolve_root(args.path);
+                run_toolchains(
+                    &root,
+                    opts.discover,
+                    opts.output_format,
+                    opts.color_mode,
+                    opts.details,
+                    out,
+                )
             }
             Command::Budget(args) => {
-                let root = args.path.unwrap_or_else(|| PathBuf::from("."));
+                let root = resolve_root(args.path);
                 let limit_bytes = parse_size_string(args.limit.as_deref())?;
-                run_budget(&root, limit_bytes, output_format, color_mode, details, out)
+                run_budget(
+                    &root,
+                    opts.discover,
+                    limit_bytes,
+                    opts.output_format,
+                    opts.color_mode,
+                    opts.details,
+                    out,
+                )
             }
         }
     }

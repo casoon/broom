@@ -169,6 +169,7 @@ mod tests {
             size_bytes,
             last_modified: SystemTime::now() - Duration::from_secs(age_days * 86400),
             has_target_override: false,
+            has_local_target_override: false,
             owner_count,
         }
     }
@@ -273,6 +274,7 @@ mod tests {
             size_bytes: 8,
             last_modified: SystemTime::now() - Duration::from_secs(30 * 86400),
             has_target_override: false,
+            has_local_target_override: false,
             owner_count: 1,
         };
 

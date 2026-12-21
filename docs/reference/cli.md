@@ -1,6 +1,6 @@
 ---
 title: Command line
-description: Every command and option of cargo-broom 0.2.0, exit status and JSON output.
+description: Every command and option of cargo-broom 0.2.2, exit status and JSON output.
 order: 1
 ---
 
@@ -18,7 +18,7 @@ from the configuration file) and applies the cleanup policy to every project it 
 | `inspect [DIR]` | List discovered target directories and their disk usage. Read-only. |
 | `project <PATH>` | Run the cleanup policy for one project, with the same safety gates. |
 | `doctor [DIR]` | Report target overrides that conflict with `CARGO_TARGET_DIR`, targets over 10 GiB and builds in progress. Read-only. |
-| `registry [DIR]` | Remove cached `.crate` archives that no `Cargo.lock` below `DIR` refers to. Needs `--dry-run` or `--yes`. |
+| `registry [DIR]` | Remove cached `.crate` archives and extracted `registry/src` directories that no `Cargo.lock` below `DIR` refers to. Needs `--dry-run` or `--yes`. |
 | `toolchains [DIR]` | List installed rustup toolchains that no `rust-toolchain` file below `DIR` refers to. Read-only. |
 | `budget [DIR] [--limit SIZE]` | Total target usage across all projects; with `--limit`, the largest contributors when over budget. Read-only. |
 
@@ -111,7 +111,10 @@ cargo broom --dry-run --format json ~/code
 
 The second result is omitted here; the full output is in the
 [showcase](../../../showcase/dry-run-json/). In a dry run, `total_reclaimed_bytes` is the space
-that would be freed. `inspect`, `doctor`, `budget` and `registry` accept `--format json` too.
+that would be freed. `inspect`, `doctor` (including `findings`), `budget` (including
+`top_contributors`) and `registry` (including `unreferenced_src_dirs_count`) accept `--format json`
+too. Subcommands also honour `root_path` from `broom.toml` and the `--hidden`, `--skip` and
+`--ignore` discovery filters.
 
 ## Library API
 

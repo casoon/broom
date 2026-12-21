@@ -1,4 +1,5 @@
 use crate::discover::ProjectTarget;
+use crate::level_b::FingerprintSummary;
 use crate::report::{CleaningLevel, format_bytes};
 use anyhow::Result;
 use dialoguer::{MultiSelect, theme::ColorfulTheme};
@@ -9,15 +10,20 @@ pub struct CandidateTarget {
     pub target: ProjectTarget,
     pub proposed_level: CleaningLevel,
     pub reclaimable_bytes: u64,
+    /// Cached dry-run Level B summary from candidate discovery so a dry run does not
+    /// have to walk the target directory a second time.
+    pub dry_run_fine_summary: Option<FingerprintSummary>,
 }
 
-/// Presents an interactive TUI prompt for selecting targets to clean.
+/// Presents an interactive TUI prompt for selecting targets to clean, ordered largest first.
 pub fn prompt_interactive_selection(
-    candidates: Vec<CandidateTarget>,
+    mut candidates: Vec<CandidateTarget>,
 ) -> Result<Vec<CandidateTarget>> {
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
+
+    candidates.sort_by_key(|c| std::cmp::Reverse(c.reclaimable_bytes));
 
     let items: Vec<String> = candidates
         .iter()

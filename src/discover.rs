@@ -21,6 +21,9 @@ pub struct ProjectTarget {
     pub last_modified: SystemTime,
     /// Whether target directory location is overridden via .cargo/config.toml or CARGO_TARGET_DIR
     pub has_target_override: bool,
+    /// Whether this project's own `.cargo/config[.toml]` explicitly sets `build.target-dir`,
+    /// distinct from a target relocated solely by the global `CARGO_TARGET_DIR` env var.
+    pub has_local_target_override: bool,
     /// Number of distinct projects whose target_directory resolves to this same path
     /// (e.g. multiple repos sharing one global CARGO_TARGET_DIR). Level A must not
     /// coarse-clean a target directory with owner_count > 1: deleting it based on one
@@ -35,28 +38,33 @@ pub struct DiscoverOptions {
     pub ignore_patterns: Vec<String>,
 }
 
+/// Returns whether `walkdir` should descend into `entry` under the given discovery options.
+pub fn should_enter_entry(entry: &walkdir::DirEntry, options: &DiscoverOptions) -> bool {
+    let file_name = entry.file_name().to_string_lossy();
+    if !options.hidden && entry.depth() > 0 && file_name.starts_with('.') {
+        return false;
+    }
+    for pattern in &options.skip_patterns {
+        if file_name == *pattern || entry.path().ends_with(pattern) {
+            return false;
+        }
+    }
+    for pattern in &options.ignore_patterns {
+        if file_name == *pattern || entry.path().ends_with(pattern) {
+            return false;
+        }
+    }
+    true
+}
+
 /// Recursively search for Rust workspaces/projects and resolve their target directories.
 pub fn discover_targets(root: &Path, options: &DiscoverOptions) -> Result<Vec<ProjectTarget>> {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut manifest_paths = Vec::new();
 
-    let walker = WalkDir::new(&root).into_iter().filter_entry(|e| {
-        let file_name = e.file_name().to_string_lossy();
-        if !options.hidden && e.depth() > 0 && file_name.starts_with('.') {
-            return false;
-        }
-        for pattern in &options.skip_patterns {
-            if file_name == *pattern || e.path().ends_with(pattern) {
-                return false;
-            }
-        }
-        for pattern in &options.ignore_patterns {
-            if file_name == *pattern || e.path().ends_with(pattern) {
-                return false;
-            }
-        }
-        true
-    });
+    let walker = WalkDir::new(&root)
+        .into_iter()
+        .filter_entry(|e| should_enter_entry(e, options));
 
     for entry in walker.filter_map(|e| e.ok()) {
         if entry.file_type().is_file() && entry.file_name() == "Cargo.toml" {
@@ -68,12 +76,58 @@ pub fn discover_targets(root: &Path, options: &DiscoverOptions) -> Result<Vec<Pr
         }
     }
 
-    // Group manifest paths by workspace root to call cargo_metadata once per workspace root
+    // Resolve each manifest's metadata in parallel using a bounded thread pool.
+    // Workspace-member deduplication happens right after, and `compute_directory_stats`
+    // only runs once per unique canonical target directory (crucial when dozens of repos
+    // share one large global CARGO_TARGET_DIR).
+    let worker_count = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(1, 8))
+        .unwrap_or(4)
+        .min(manifest_paths.len().max(1));
+
+    let metadata_results: Vec<(PathBuf, Option<ResolvedManifest>)> =
+        if manifest_paths.len() <= 1 || worker_count == 1 {
+            manifest_paths
+                .into_iter()
+                .map(|m| {
+                    let r = resolve_manifest(&m);
+                    (m, r)
+                })
+                .collect()
+        } else {
+            let chunk_size = manifest_paths.len().div_ceil(worker_count);
+            let chunks: Vec<&[PathBuf]> = manifest_paths.chunks(chunk_size).collect();
+            let mut results = Vec::with_capacity(manifest_paths.len());
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = chunks
+                    .into_iter()
+                    .map(|chunk| {
+                        scope.spawn(move || {
+                            chunk
+                                .iter()
+                                .map(|m| (m.clone(), resolve_manifest(m)))
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+                for handle in handles {
+                    if let Ok(chunk_results) = handle.join() {
+                        results.extend(chunk_results);
+                    }
+                }
+            });
+            results
+        };
+
+    // Deduplicate workspace roots and aggregate owners per canonical target directory.
     let mut resolved_targets: BTreeMap<PathBuf, ProjectTarget> = BTreeMap::new();
     let mut owner_counts: BTreeMap<PathBuf, usize> = BTreeMap::new();
     let mut processed_workspace_roots: HashSet<PathBuf> = HashSet::new();
 
-    for manifest_path in manifest_paths {
+    for (manifest_path, resolved) in metadata_results {
+        let Some(info) = resolved else {
+            continue;
+        };
         let project_dir = manifest_path
             .parent()
             .unwrap_or(Path::new(""))
@@ -86,105 +140,183 @@ pub fn discover_targets(root: &Path, options: &DiscoverOptions) -> Result<Vec<Pr
         {
             continue;
         }
+        processed_workspace_roots.insert(info.project_path.clone());
 
-        // Run cargo metadata from project_dir
-        let mut cmd = MetadataCommand::new();
-        cmd.manifest_path(&manifest_path);
-        cmd.current_dir(&project_dir);
-        cmd.no_deps(); // Speed up metadata fetching
-
-        match cmd.exec() {
-            Ok(metadata) => {
-                let ws_root = metadata.workspace_root.as_std_path().to_path_buf();
-                processed_workspace_roots.insert(ws_root.clone());
-
-                let target_dir = metadata.target_directory.as_std_path().to_path_buf();
-                if !target_dir.exists() {
-                    continue; // Skip if target directory doesn't exist on disk
-                }
-                let target_dir = normalize_target_dir(&target_dir);
-
-                let project_name = metadata
-                    .root_package()
-                    .map(|p| p.name.clone())
-                    .or_else(|| {
-                        metadata
-                            .workspace_packages()
-                            .first()
-                            .map(|p| p.name.clone())
-                    })
-                    .unwrap_or_else(|| {
-                        ws_root
-                            .file_name()
-                            .map(|n| n.to_string_lossy().to_string())
-                            .unwrap_or_else(|| "workspace".to_string())
-                    });
-
-                let (size_bytes, last_modified) = compute_directory_stats(&target_dir);
-
-                // A target_directory that differs from the plain <workspace_root>/target
-                // default is overridden, whether via CARGO_TARGET_DIR or .cargo/config.toml.
-                let has_target_override =
-                    target_dir != normalize_target_dir(&ws_root.join("target"));
-
-                let key = shared_target_key(&target_dir);
-                *owner_counts.entry(key.clone()).or_insert(0) += 1;
-                resolved_targets.entry(key).or_insert(ProjectTarget {
-                    project_path: ws_root,
-                    project_name,
-                    target_path: target_dir,
-                    size_bytes,
-                    last_modified,
-                    has_target_override,
-                    owner_count: 0, // backfilled below once every manifest has been processed
-                });
-            }
-            Err(_) => {
-                // If cargo_metadata fails (e.g. invalid Cargo.toml), fallback to standard target/ subfolder check
-                let fallback_target = project_dir.join("target");
-                if fallback_target.exists() {
-                    let project_name = read_crate_name_from_manifest(&manifest_path)
-                        .unwrap_or_else(|| {
-                            project_dir
-                                .file_name()
-                                .map(|n| n.to_string_lossy().to_string())
-                                .unwrap_or_else(|| "project".to_string())
-                        });
-                    let (size_bytes, last_modified) = compute_directory_stats(&fallback_target);
-                    // cargo_metadata failed, so the true resolved target is unknown; fall back
-                    // to the env-var/config-presence heuristic as a best-effort signal.
-                    let has_target_override = check_target_override(&project_dir);
-
-                    let key = shared_target_key(&fallback_target);
-                    *owner_counts.entry(key.clone()).or_insert(0) += 1;
-                    resolved_targets.entry(key).or_insert(ProjectTarget {
-                        project_path: project_dir,
-                        project_name,
-                        target_path: fallback_target,
-                        size_bytes,
-                        last_modified,
-                        has_target_override,
-                        owner_count: 0, // backfilled below once every manifest has been processed
-                    });
-                }
-            }
-        }
+        let key = shared_target_key(&info.target_path);
+        *owner_counts.entry(key.clone()).or_insert(0) += 1;
+        resolved_targets
+            .entry(key)
+            .and_modify(|existing| {
+                existing.has_local_target_override |= info.has_local_target_override;
+            })
+            .or_insert(ProjectTarget {
+                project_path: info.project_path,
+                project_name: info.project_name,
+                target_path: info.target_path,
+                size_bytes: 0,
+                last_modified: SystemTime::UNIX_EPOCH,
+                has_target_override: info.has_target_override,
+                has_local_target_override: info.has_local_target_override,
+                owner_count: 0, // backfilled below
+            });
     }
 
-    let mut targets = Vec::with_capacity(resolved_targets.len());
-    for (key, mut target) in resolved_targets {
-        target.owner_count = owner_counts[&key];
-        if target.owner_count > 1 {
-            target.project_name = format!(
-                "{} (+{} more, shared target)",
-                target.project_name,
-                target.owner_count - 1
-            );
-        }
-        targets.push(target);
+    let mut targets: Vec<ProjectTarget> = resolved_targets
+        .into_iter()
+        .map(|(key, mut target)| {
+            target.owner_count = owner_counts[&key];
+            if target.owner_count > 1 {
+                target.project_name = format!(
+                    "{} (+{} more, shared target)",
+                    target.project_name,
+                    target.owner_count - 1
+                );
+            }
+            target
+        })
+        .collect();
+
+    // Compute directory stats once per unique target directory (in parallel when > 1).
+    let stats: Vec<(u64, SystemTime)> = if targets.len() <= 1 {
+        targets
+            .iter()
+            .map(|t| compute_directory_stats(&t.target_path))
+            .collect()
+    } else {
+        let stat_workers = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(1, 8))
+            .unwrap_or(4)
+            .min(targets.len());
+        let chunk_size = targets.len().div_ceil(stat_workers);
+        let chunks: Vec<&[ProjectTarget]> = targets.chunks(chunk_size).collect();
+        let mut all_stats = Vec::with_capacity(targets.len());
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = chunks
+                .into_iter()
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        chunk
+                            .iter()
+                            .map(|t| compute_directory_stats(&t.target_path))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            for handle in handles {
+                if let Ok(chunk_stats) = handle.join() {
+                    all_stats.extend(chunk_stats);
+                }
+            }
+        });
+        all_stats
+    };
+
+    for (target, (size_bytes, last_modified)) in targets.iter_mut().zip(stats) {
+        target.size_bytes = size_bytes;
+        target.last_modified = last_modified;
     }
 
     Ok(targets)
+}
+
+struct ResolvedManifest {
+    project_path: PathBuf,
+    project_name: String,
+    target_path: PathBuf,
+    has_target_override: bool,
+    has_local_target_override: bool,
+}
+
+fn resolve_manifest(manifest_path: &Path) -> Option<ResolvedManifest> {
+    let project_dir = manifest_path
+        .parent()
+        .unwrap_or(Path::new(""))
+        .to_path_buf();
+
+    let mut cmd = MetadataCommand::new();
+    cmd.manifest_path(manifest_path);
+    cmd.current_dir(&project_dir);
+    cmd.no_deps();
+
+    match cmd.exec() {
+        Ok(metadata) => {
+            let ws_root = metadata.workspace_root.as_std_path().to_path_buf();
+            let target_dir = metadata.target_directory.as_std_path().to_path_buf();
+            if !target_dir.exists() {
+                return None;
+            }
+            let target_dir = normalize_target_dir(&target_dir);
+
+            let project_name = metadata
+                .root_package()
+                .map(|p| p.name.clone())
+                .or_else(|| {
+                    metadata
+                        .workspace_packages()
+                        .first()
+                        .map(|p| p.name.clone())
+                })
+                .unwrap_or_else(|| {
+                    ws_root
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "workspace".to_string())
+                });
+
+            let has_target_override = target_dir != normalize_target_dir(&ws_root.join("target"));
+            let has_local_target_override = has_local_target_dir_config(&ws_root);
+
+            Some(ResolvedManifest {
+                project_path: ws_root,
+                project_name,
+                target_path: target_dir,
+                has_target_override,
+                has_local_target_override,
+            })
+        }
+        Err(_) => {
+            let fallback_target = project_dir.join("target");
+            if !fallback_target.exists() {
+                return None;
+            }
+            let project_name = read_crate_name_from_manifest(manifest_path).unwrap_or_else(|| {
+                project_dir
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "project".to_string())
+            });
+            let has_local_target_override = has_local_target_dir_config(&project_dir);
+            let has_target_override =
+                std::env::var_os("CARGO_TARGET_DIR").is_some() || has_local_target_override;
+
+            Some(ResolvedManifest {
+                project_path: project_dir,
+                project_name,
+                target_path: fallback_target,
+                has_target_override,
+                has_local_target_override,
+            })
+        }
+    }
+}
+
+/// Returns true if `<project_dir>/.cargo/config.toml` or `.cargo/config` explicitly sets
+/// `build.target-dir`.
+fn has_local_target_dir_config(project_dir: &Path) -> bool {
+    for rel in [".cargo/config.toml", ".cargo/config"] {
+        let cfg_path = project_dir.join(rel);
+        if let Ok(contents) = std::fs::read_to_string(&cfg_path)
+            && let Ok(val) = toml::from_str::<toml::Value>(&contents)
+            && val
+                .get("build")
+                .and_then(|b| b.get("target-dir"))
+                .and_then(|t| t.as_str())
+                .is_some()
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Cargo resolves a relative target directory (`build.target-dir` relative to the parent
@@ -284,15 +416,6 @@ pub fn is_build_running(target_dir: &Path) -> bool {
         }
         Err(_) => true,
     }
-}
-
-fn check_target_override(project_dir: &Path) -> bool {
-    if std::env::var_os("CARGO_TARGET_DIR").is_some() {
-        return true;
-    }
-    let config_toml = project_dir.join(".cargo").join("config.toml");
-    let config = project_dir.join(".cargo").join("config");
-    config_toml.exists() || config.exists()
 }
 
 #[cfg(test)]

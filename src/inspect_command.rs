@@ -7,12 +7,12 @@ use std::path::Path;
 
 pub fn run_inspect(
     root_path: &Path,
+    discover_opts: &DiscoverOptions,
     output_format: OutputFormat,
     color_mode: ColorMode,
     out: &mut dyn Write,
 ) -> Result<()> {
-    let options = DiscoverOptions::default();
-    let targets = discover_targets(root_path, &options)?;
+    let targets = discover_targets(root_path, discover_opts)?;
 
     if output_format == OutputFormat::Json {
         let json = serde_json::to_string_pretty(&targets)?;

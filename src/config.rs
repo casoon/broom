@@ -45,23 +45,47 @@ impl BroomConfig {
             });
         }
 
-        // Try ~/.config/cargo-broom/config.toml
-        if let Some(home) = dirs_home() {
-            let global_path = home.join(".config").join("cargo-broom").join("config.toml");
-            if global_path.exists() {
-                let content = std::fs::read_to_string(&global_path).with_context(|| {
-                    format!("Failed to read config file at {}", global_path.display())
-                })?;
-                return toml::from_str(&content).with_context(|| {
-                    format!("Failed to parse config file at {}", global_path.display())
-                });
-            }
+        // Try $XDG_CONFIG_HOME/cargo-broom/config.toml or ~/.config/cargo-broom/config.toml
+        if let Some(global_path) = global_config_path()
+            && global_path.exists()
+        {
+            let content = std::fs::read_to_string(&global_path).with_context(|| {
+                format!("Failed to read config file at {}", global_path.display())
+            })?;
+            return toml::from_str(&content).with_context(|| {
+                format!("Failed to parse config file at {}", global_path.display())
+            });
         }
 
         Ok(BroomConfig::default())
     }
 }
 
-fn dirs_home() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+/// Returns the user's home directory, checking `HOME` first and falling back to
+/// `USERPROFILE` on Windows. Empty values are ignored.
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
+        .map(PathBuf::from)
+}
+
+/// Returns `$XDG_CONFIG_HOME/cargo-broom/config.toml` when `XDG_CONFIG_HOME` is set,
+/// otherwise `<home>/.config/cargo-broom/config.toml`.
+pub fn global_config_path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|h| h.join(".config")))?;
+    Some(base.join("cargo-broom").join("config.toml"))
+}
+
+/// Returns `$XDG_STATE_HOME/cargo-broom` when `XDG_STATE_HOME` is set,
+/// otherwise `<home>/.local/state/cargo-broom`.
+pub fn state_dir() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_STATE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|h| h.join(".local").join("state")))?;
+    Some(base.join("cargo-broom"))
 }
