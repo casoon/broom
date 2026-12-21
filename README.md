@@ -6,7 +6,7 @@
 tree and removes regenerable data without turning a routine cleanup into a risky
 filesystem operation.
 
-The current `0.2.2` codebase is a safety-first alpha. Conservative target cleanup,
+The current `0.2.3` codebase is a safety-first alpha. Conservative target cleanup,
 inspection, JSON reporting, and selective cache cleanup are available. Cargo
 fingerprint pruning remains experimental and is disabled by default.
 
@@ -38,7 +38,7 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/casoon/broom/relea
 Both installers verify the SHA-256 checksum and put `cargo-broom` into `~/.cargo/bin`, next to
 Cargo itself, adding that directory to `PATH` if it is missing. Set
 `CARGO_BROOM_UNMANAGED_INSTALL=<dir>` to install into another directory without touching
-`PATH`. To pin a release, replace `latest/download` with `download/v0.2.2`.
+`PATH`. To pin a release, replace `latest/download` with `download/v0.2.3`.
 
 Or build from source:
 
