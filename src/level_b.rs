@@ -562,9 +562,9 @@ fn is_test_binary(path: &Path) -> bool {
     let file_name = path.file_name().unwrap_or_default().to_string_lossy();
     #[cfg(windows)]
     {
-        return file_name
+        file_name
             .strip_suffix(".exe")
-            .is_some_and(|stem| stem.contains('-'));
+            .is_some_and(|stem| stem.contains('-'))
     }
     #[cfg(not(windows))]
     {
