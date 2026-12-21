@@ -43,17 +43,33 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub keep_days: Option<u64>,
 
+    /// Minimum age in days before `target/*/incremental` caches are cleaned
+    #[arg(long, global = true)]
+    pub keep_days_incremental: Option<u64>,
+
+    /// Minimum age in days before `target/doc` directories are cleaned
+    #[arg(long, global = true)]
+    pub keep_days_doc: Option<u64>,
+
     /// Minimum target size threshold (e.g. 50MB, 1GB)
     #[arg(long, global = true)]
     pub keep_size: Option<String>,
 
     /// Enable experimental Cargo fingerprint pruning
-    #[arg(long, global = true, conflicts_with = "coarse_only")]
+    #[arg(long, global = true, conflicts_with_all = ["coarse_only", "no_experimental_fine"])]
     pub experimental_fine: bool,
 
+    /// Disable experimental Cargo fingerprint pruning (overrides broom.toml)
+    #[arg(long, global = true)]
+    pub no_experimental_fine: bool,
+
     /// Only perform selected fine cleanup operations (never delete full target/)
-    #[arg(long, global = true, conflicts_with = "coarse_only")]
+    #[arg(long, global = true, conflicts_with_all = ["coarse_only", "no_fine_only"])]
     pub fine_only: bool,
+
+    /// Allow full target/ removal (overrides `fine_only = true` in broom.toml)
+    #[arg(long, global = true)]
+    pub no_fine_only: bool,
 
     /// Only perform coarse target/ directory removal (disable fingerprint sweep)
     #[arg(
@@ -64,10 +80,15 @@ pub struct Cli {
             "experimental_fine",
             "tests_only",
             "clean_incremental",
-            "clean_doc"
+            "clean_doc",
+            "no_coarse_only"
         ]
     )]
     pub coarse_only: bool,
+
+    /// Allow fine cleanup operations (overrides `coarse_only = true` in broom.toml)
+    #[arg(long, global = true)]
+    pub no_coarse_only: bool,
 
     /// Keep fingerprints built with these rustup toolchains (e.g. `stable`, `1.88.0`);
     /// prune fingerprints built with any other toolchain. Repeatable.
@@ -93,13 +114,21 @@ pub struct Cli {
 
     /// Move Level A (coarse) target directories to the OS trash/recycle bin instead of
     /// deleting them permanently
-    #[arg(long, global = true)]
+    #[arg(long, global = true, conflicts_with = "no_trash")]
     pub trash: bool,
+
+    /// Permanently delete Level A targets (overrides `trash = true` in broom.toml)
+    #[arg(long, global = true)]
+    pub no_trash: bool,
 
     /// Track resulting target sizes in ~/.local/state/cargo-broom/history.jsonl (14-day
     /// rolling log) and report growth/shrink trend since each target's oldest entry
-    #[arg(long, global = true)]
+    #[arg(long, global = true, conflicts_with = "no_history")]
     pub history: bool,
+
+    /// Do not record target sizes in the history log (overrides `history = true` in broom.toml)
+    #[arg(long, global = true)]
+    pub no_history: bool,
 
     /// Calculate reclaimable disk space without deleting any files
     #[arg(long, global = true)]
@@ -130,8 +159,12 @@ pub struct Cli {
     pub config: Option<PathBuf>,
 
     /// Include hidden directories (starting with .)
-    #[arg(long, global = true)]
+    #[arg(long, global = true, conflicts_with = "no_hidden")]
     pub hidden: bool,
+
+    /// Exclude hidden directories (overrides `hidden = true` in broom.toml)
+    #[arg(long, global = true)]
+    pub no_hidden: bool,
 
     /// Ignore directory patterns
     #[arg(long, global = true)]
@@ -179,7 +212,7 @@ pub fn run(mut cli: Cli, out: &mut dyn Write) -> Result<()> {
         CliColorChoice::Never => ColorMode::Never,
     };
 
-    let hidden = cli.hidden || config.hidden.unwrap_or(false);
+    let hidden = resolve_bool(cli.hidden, cli.no_hidden, config.hidden);
 
     let mut ignore = cli.ignore;
     if let Some(cfg_ignore) = config.ignore {
@@ -222,6 +255,8 @@ pub fn run(mut cli: Cli, out: &mut dyn Write) -> Result<()> {
     let root_path = expand_tilde(root_path)?;
 
     let keep_days = cli.keep_days.or(config.keep_days).unwrap_or(14);
+    let keep_days_incremental = cli.keep_days_incremental.or(config.keep_days_incremental);
+    let keep_days_doc = cli.keep_days_doc.or(config.keep_days_doc);
     let config_keep_size = config
         .keep_size_mb
         .map(|mb| {
@@ -231,11 +266,15 @@ pub fn run(mut cli: Cli, out: &mut dyn Write) -> Result<()> {
         .transpose()?;
     let keep_size_bytes = parse_size_string(cli.keep_size.as_deref())?.or(config_keep_size);
 
-    let experimental_fine = cli.experimental_fine || config.experimental_fine.unwrap_or(false);
-    let fine_only = cli.fine_only || config.fine_only.unwrap_or(false);
-    let coarse_only = cli.coarse_only || config.coarse_only.unwrap_or(false);
-    let trash = cli.trash || config.trash.unwrap_or(false);
-    let history = cli.history || config.history.unwrap_or(false);
+    let experimental_fine = resolve_bool(
+        cli.experimental_fine,
+        cli.no_experimental_fine,
+        config.experimental_fine,
+    );
+    let fine_only = resolve_bool(cli.fine_only, cli.no_fine_only, config.fine_only);
+    let coarse_only = resolve_bool(cli.coarse_only, cli.no_coarse_only, config.coarse_only);
+    let trash = resolve_bool(cli.trash, cli.no_trash, config.trash);
+    let history = resolve_bool(cli.history, cli.no_history, config.history);
 
     let opts = BroomRunnerOptions {
         root_path,
@@ -243,6 +282,8 @@ pub fn run(mut cli: Cli, out: &mut dyn Write) -> Result<()> {
         interactive: cli.interactive,
         auto_confirm: cli.yes,
         keep_days,
+        keep_days_incremental,
+        keep_days_doc,
         keep_size_bytes,
         experimental_fine,
         fine_only,
@@ -263,6 +304,16 @@ pub fn run(mut cli: Cli, out: &mut dyn Write) -> Result<()> {
     };
 
     run_broom(opts, out)
+}
+
+fn resolve_bool(enable: bool, disable: bool, config_value: Option<bool>) -> bool {
+    if enable {
+        true
+    } else if disable {
+        false
+    } else {
+        config_value.unwrap_or(false)
+    }
 }
 
 fn expand_tilde(path: PathBuf) -> Result<PathBuf> {

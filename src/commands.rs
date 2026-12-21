@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::budget_command::run_budget;
 use crate::discover::DiscoverOptions;
 use crate::doctor_command::run_doctor;
+use crate::history_command::run_history;
 use crate::inspect_command::run_inspect;
 use crate::registry_command::run_registry;
 use crate::report::{OutputFormat, parse_size_string};
@@ -26,6 +27,8 @@ pub enum Command {
     Toolchains(ToolchainsArgs),
     /// Report total target disk usage across all discovered projects against a budget
     Budget(BudgetArgs),
+    /// Show per-project target size trends recorded by `--history`
+    History(HistoryArgs),
 }
 
 #[derive(Debug, Args)]
@@ -67,6 +70,12 @@ pub struct BudgetArgs {
     /// it, budget only reports current total usage.
     #[arg(long)]
     pub limit: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryArgs {
+    /// Optional root directory to filter tracked target paths (default: all tracked targets)
+    pub path: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -142,6 +151,13 @@ impl Command {
                     out,
                 )
             }
+            Command::History(args) => run_history(
+                args.path.as_deref(),
+                opts.output_format,
+                opts.color_mode,
+                opts.details,
+                out,
+            ),
         }
     }
 }

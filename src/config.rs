@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 pub struct BroomConfig {
     pub root_path: Option<PathBuf>,
     pub keep_days: Option<u64>,
+    pub keep_days_incremental: Option<u64>,
+    pub keep_days_doc: Option<u64>,
     pub keep_size_mb: Option<u64>,
     pub experimental_fine: Option<bool>,
     pub fine_only: Option<bool>,

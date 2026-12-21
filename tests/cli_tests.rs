@@ -189,6 +189,8 @@ fn test_level_b_fine_cleaning() {
 
     let level_b_opts = LevelBOptions {
         keep_days: 14,
+        keep_days_incremental: None,
+        keep_days_doc: None,
         toolchains: Vec::new(),
         installed: false,
         experimental_fingerprints: true,
@@ -226,6 +228,8 @@ fn test_clean_incremental_and_doc() {
 
     let level_b_opts = LevelBOptions {
         keep_days: 14,
+        keep_days_incremental: None,
+        keep_days_doc: None,
         toolchains: Vec::new(),
         installed: false,
         experimental_fingerprints: false,
@@ -357,6 +361,8 @@ fn test_run_broom_dry_run_json() {
         interactive: false,
         auto_confirm: true,
         keep_days: 14,
+        keep_days_incremental: None,
+        keep_days_doc: None,
         keep_size_bytes: None,
         experimental_fine: false,
         fine_only: false,
@@ -404,6 +410,8 @@ fn test_run_broom_skips_target_with_active_build_lock() {
         interactive: false,
         auto_confirm: true,
         keep_days: 0,
+        keep_days_incremental: None,
+        keep_days_doc: None,
         keep_size_bytes: None,
         experimental_fine: false,
         fine_only: false,
@@ -777,6 +785,8 @@ fn dry_run_opts(root: PathBuf, format: OutputFormat) -> BroomRunnerOptions {
         interactive: false,
         auto_confirm: false,
         keep_days: 14,
+        keep_days_incremental: None,
+        keep_days_doc: None,
         keep_size_bytes: None,
         experimental_fine: false,
         fine_only: false,
@@ -1130,6 +1140,112 @@ fn cli_registry_cleans_unreferenced_cache_and_src_only() {
     assert!(src_dir.join("active-pkg-1.0.0").exists());
     assert!(!cache_dir.join("unused-pkg-2.0.0.crate").exists());
     assert!(!src_dir.join("unused-pkg-2.0.0").exists());
+
+    let _ = fs::remove_dir_all(&parent);
+}
+
+#[test]
+fn cli_no_flags_override_broom_toml_booleans() {
+    isolate_env();
+    let ws = create_temp_workspace("no_flags_override");
+    let config = ws.join("broom.toml");
+    fs::write(
+        &config,
+        "coarse_only = true\nhistory = true\ntrash = true\n",
+    )
+    .unwrap();
+
+    // Without `--no-coarse-only`, `run_broom` rejects `--clean-doc` combined with
+    // `coarse_only = true` from broom.toml.
+    let rejected = cargo_broom_command()
+        .args(["--dry-run", "--clean-doc", "--config"])
+        .arg(&config)
+        .arg(&ws)
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success());
+
+    // With `--no-coarse-only --no-history --no-trash`, the run succeeds.
+    let allowed = cargo_broom_command()
+        .args([
+            "--dry-run",
+            "--clean-doc",
+            "--no-coarse-only",
+            "--no-history",
+            "--no-trash",
+            "--config",
+        ])
+        .arg(&config)
+        .arg(&ws)
+        .output()
+        .unwrap();
+    assert!(
+        allowed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&allowed.stderr)
+    );
+
+    let _ = fs::remove_dir_all(ws);
+}
+
+#[test]
+fn cli_cache_specific_keep_days_protects_recent_incremental_and_doc() {
+    isolate_env();
+    let ws = workspace_with_caches("cache_keep_days");
+    let mut opts = dry_run_opts(ws.clone(), OutputFormat::Json);
+    opts.dry_run = false;
+    opts.auto_confirm = true;
+    opts.clean_incremental = true;
+    opts.clean_doc = true;
+    opts.keep_days_incremental = Some(7);
+    opts.keep_days_doc = Some(7);
+
+    let mut out = Vec::new();
+    run_broom(opts, &mut out).unwrap();
+    // Both caches were just created (0d old < 7d threshold), so they must stay.
+    assert!(ws.join("target/debug/incremental").exists());
+    assert!(ws.join("target/doc").exists());
+
+    // Now set threshold to 0 days -> both caches are cleaned.
+    let mut opts = dry_run_opts(ws.clone(), OutputFormat::Json);
+    opts.dry_run = false;
+    opts.auto_confirm = true;
+    opts.clean_incremental = true;
+    opts.clean_doc = true;
+    opts.keep_days_incremental = Some(0);
+    opts.keep_days_doc = Some(0);
+
+    let mut out = Vec::new();
+    run_broom(opts, &mut out).unwrap();
+    assert!(!ws.join("target/debug/incremental").exists());
+    assert!(!ws.join("target/doc").exists());
+
+    let _ = fs::remove_dir_all(ws);
+}
+
+#[test]
+fn cli_doctor_reports_invalid_cargo_toml() {
+    isolate_env();
+    let parent = create_temp_parent("doctor_invalid_manifest");
+    let broken = parent.join("broken");
+    fs::create_dir_all(&broken).unwrap();
+    fs::write(broken.join("Cargo.toml"), "[package\nname = \"broken\"").unwrap();
+
+    let output = cargo_broom_command()
+        .args(["doctor", "--format", "json"])
+        .arg(&parent)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let findings = json["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1, "{json:#?}");
+    assert_eq!(findings[0]["kind"], "invalid_manifest");
+    assert_eq!(findings[0]["severity"], "warning");
 
     let _ = fs::remove_dir_all(&parent);
 }

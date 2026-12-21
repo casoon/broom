@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **History:** new `cargo broom history [DIR]` subcommand showing per-project target size
+  trends from `history.jsonl` (sorted largest regrowth first), with TTY and JSON output.
+- **Policy:** separate cache age thresholds `--keep-days-incremental` and `--keep-days-doc`
+  (also configurable via `keep_days_incremental` and `keep_days_doc` in `broom.toml`).
+- **CLI:** `--no-experimental-fine`, `--no-fine-only`, `--no-coarse-only`, `--no-trash`,
+  `--no-history`, and `--no-hidden` flags to override boolean options set in `broom.toml`.
+- **Doctor:** large target findings (`>= 10 GiB`) now include a `deps/` / `incremental/` /
+  `doc/` size breakdown (also in JSON), and unparseable `Cargo.toml` manifests are reported
+  as `invalid_manifest`.
 - **Registry:** `cargo broom registry` now also scans and cleans unreferenced extracted source
   directories under `registry/src/<index>/<name>-<version>/` in addition to cached `.crate`
   archives, and reports `unreferenced_src_dirs_count` in JSON output.

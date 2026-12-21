@@ -21,6 +21,7 @@ from the configuration file) and applies the cleanup policy to every project it 
 | `registry [DIR]` | Remove cached `.crate` archives and extracted `registry/src` directories that no `Cargo.lock` below `DIR` refers to. Needs `--dry-run` or `--yes`. |
 | `toolchains [DIR]` | List installed rustup toolchains that no `rust-toolchain` file below `DIR` refers to. Read-only. |
 | `budget [DIR] [--limit SIZE]` | Total target usage across all projects; with `--limit`, the largest contributors when over budget. Read-only. |
+| `history [DIR]` | Show per-project target size trends from the `--history` log, largest regrowth first. Read-only. |
 
 ## Confirmation
 
@@ -37,6 +38,8 @@ A cleanup run needs one of these. See [Safety rules](../../guides/safety/).
 | Option | Effect |
 | --- | --- |
 | `--keep-days <N>` | Days of inactivity before a target qualifies for a full removal. Default 14. |
+| `--keep-days-incremental <N>` | Minimum age in days before `target/*/incremental` caches are cleaned. |
+| `--keep-days-doc <N>` | Minimum age in days before `target/doc` directories are cleaned. |
 | `--keep-size <SIZE>` | Minimum target size for a full removal, e.g. `50MB`, `1GB` (base 1024). |
 | `--coarse-only` | Full target removal only |
 | `--fine-only` | Never remove a complete target; needs a Level B option |
@@ -47,6 +50,7 @@ A cleanup run needs one of these. See [Safety rules](../../guides/safety/).
 | `--toolchains <NAME>` | With `--experimental-fine`: keep fingerprints of these toolchains, prune the rest. Repeatable. |
 | `--installed` | With `--experimental-fine`: keep fingerprints of any installed rustup toolchain |
 | `--trash` | Move fully removed targets to the OS trash instead of deleting them |
+| `--no-<FLAG>` | Override `true` booleans from `broom.toml`: `--no-experimental-fine`, `--no-fine-only`, `--no-coarse-only`, `--no-trash`, `--no-history`, `--no-hidden` |
 
 Details and examples: [Cleanup modes](../../guides/cleanup-modes/).
 

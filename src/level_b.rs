@@ -23,6 +23,12 @@ pub struct FingerprintSummary {
 #[derive(Debug, Clone)]
 pub struct LevelBOptions {
     pub keep_days: u64,
+    /// Optional minimum age in days before `target/*/incremental` is removed.
+    /// `None` keeps the existing unconditional behavior when incremental cleanup runs.
+    pub keep_days_incremental: Option<u64>,
+    /// Optional minimum age in days before `target/doc` is removed.
+    /// `None` keeps the existing unconditional behavior when doc cleanup runs.
+    pub keep_days_doc: Option<u64>,
     /// Rustup toolchain names (e.g. `stable`, `1.88.0`) whose rustc hash fingerprints
     /// should be kept. Any fingerprint built with a different rustc is stale,
     /// regardless of age. Takes precedence over `installed` when non-empty.
@@ -40,6 +46,8 @@ impl Default for LevelBOptions {
     fn default() -> Self {
         Self {
             keep_days: 14,
+            keep_days_incremental: None,
+            keep_days_doc: None,
             toolchains: Vec::new(),
             installed: false,
             experimental_fingerprints: false,
@@ -109,10 +117,13 @@ pub fn clean_fine_with_hashes(
 
     let mut files_to_remove: HashSet<PathBuf> = HashSet::new();
 
-    // Clean target/doc if --clean-doc is requested
+    let now = SystemTime::now();
+    let age_threshold = Duration::from_secs(options.keep_days * 86400);
+
+    // Clean target/doc if --clean-doc is requested (and older than keep_days_doc if set)
     if options.clean_doc {
         let doc_dir = target_dir.join("doc");
-        if doc_dir.exists() {
+        if doc_dir.exists() && is_dir_old_enough(&doc_dir, options.keep_days_doc, now) {
             files_to_remove.insert(doc_dir);
         }
     }
@@ -122,14 +133,11 @@ pub fn clean_fine_with_hashes(
     let mut total_fingerprints = 0;
     let mut stale_fingerprints = 0;
 
-    let now = SystemTime::now();
-    let age_threshold = Duration::from_secs(options.keep_days * 86400);
-
     for profile in profile_dirs {
-        // Clean profile/incremental if --clean-incremental is requested
+        // Clean profile/incremental if --clean-incremental is requested (and old enough)
         if options.clean_incremental {
             let inc_dir = profile.join("incremental");
-            if inc_dir.exists() {
+            if inc_dir.exists() && is_dir_old_enough(&inc_dir, options.keep_days_incremental, now) {
                 files_to_remove.insert(inc_dir);
             }
         }
@@ -378,7 +386,19 @@ fn compute_path_bytes(path: &Path) -> u64 {
         .sum()
 }
 
-fn find_profile_dirs(target_dir: &Path) -> Vec<PathBuf> {
+/// Returns true if `min_days` is `None` (no age gate) or if the newest mtime inside
+/// `dir` is at least `min_days` older than `now`.
+fn is_dir_old_enough(dir: &Path, min_days: Option<u64>, now: SystemTime) -> bool {
+    let Some(days) = min_days else {
+        return true;
+    };
+    let latest = crate::discover::compute_directory_stats(dir).1;
+    let limit = Duration::from_secs(days * 86400);
+    now.duration_since(latest)
+        .is_ok_and(|elapsed| elapsed >= limit)
+}
+
+pub(crate) fn find_profile_dirs(target_dir: &Path) -> Vec<PathBuf> {
     let mut profiles = Vec::new();
     if let Ok(entries) = fs::read_dir(target_dir) {
         for entry in entries.filter_map(|e| e.ok()) {

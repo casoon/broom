@@ -4,6 +4,7 @@ pub mod config;
 pub mod discover;
 pub mod doctor_command;
 pub mod history;
+pub mod history_command;
 pub mod inspect_command;
 pub mod interactive;
 pub mod level_a;
@@ -34,6 +35,8 @@ pub struct BroomRunnerOptions {
     pub interactive: bool,
     pub auto_confirm: bool,
     pub keep_days: u64,
+    pub keep_days_incremental: Option<u64>,
+    pub keep_days_doc: Option<u64>,
     pub keep_size_bytes: Option<u64>,
     pub experimental_fine: bool,
     pub fine_only: bool,
@@ -118,6 +121,12 @@ pub fn rerun_command(opts: &BroomRunnerOptions) -> String {
     let mut parts: Vec<String> = vec!["cargo".into(), "broom".into(), "-y".into()];
     if opts.keep_days != 14 {
         parts.push(format!("--keep-days {}", opts.keep_days));
+    }
+    if let Some(days) = opts.keep_days_incremental {
+        parts.push(format!("--keep-days-incremental {days}"));
+    }
+    if let Some(days) = opts.keep_days_doc {
+        parts.push(format!("--keep-days-doc {days}"));
     }
     if let Some(bytes) = opts.keep_size_bytes {
         const MIB: u64 = 1024 * 1024;
@@ -220,6 +229,8 @@ pub fn run_broom(opts: BroomRunnerOptions, out: &mut dyn Write) -> Result<()> {
 
     let level_b_opts = LevelBOptions {
         keep_days: opts.keep_days,
+        keep_days_incremental: opts.keep_days_incremental,
+        keep_days_doc: opts.keep_days_doc,
         toolchains: opts.toolchains.clone(),
         installed: opts.installed,
         experimental_fingerprints: opts.experimental_fine,
@@ -589,6 +600,8 @@ mod rerun_command_tests {
             interactive: false,
             auto_confirm: false,
             keep_days: 14,
+            keep_days_incremental: None,
+            keep_days_doc: None,
             keep_size_bytes: Some(50 * 1024 * 1024),
             experimental_fine: true,
             fine_only: false,
