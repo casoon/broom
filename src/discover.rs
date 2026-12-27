@@ -123,24 +123,33 @@ pub fn discover_targets(root: &Path, options: &DiscoverOptions) -> Result<Vec<Pr
     let mut resolved_targets: BTreeMap<PathBuf, ProjectTarget> = BTreeMap::new();
     let mut owner_counts: BTreeMap<PathBuf, usize> = BTreeMap::new();
     let mut processed_workspace_roots: HashSet<PathBuf> = HashSet::new();
+    let known_roots: HashSet<PathBuf> = metadata_results
+        .iter()
+        .filter_map(|(_, resolved)| resolved.as_ref())
+        .map(|info| info.project_path.clone())
+        .collect();
 
     for (manifest_path, resolved) in metadata_results {
         let Some(info) = resolved else {
             continue;
         };
-        let project_dir = manifest_path
-            .parent()
-            .unwrap_or(Path::new(""))
-            .to_path_buf();
 
-        // Skip if this project directory belongs to an already processed workspace root
-        if processed_workspace_roots
-            .iter()
-            .any(|ws_root| project_dir.starts_with(ws_root) && project_dir != *ws_root)
+        // A manifest `cargo metadata` rejects has no known workspace. Inside another
+        // project it is most likely a broken member or a test fixture, so leave it alone.
+        if !info.from_metadata
+            && manifest_path
+                .ancestors()
+                .skip(2)
+                .any(|dir| known_roots.contains(dir))
         {
             continue;
         }
-        processed_workspace_roots.insert(info.project_path.clone());
+
+        // Every member resolves to the same workspace root, which owns the target once,
+        // wherever the member lives and in whatever order the manifests were found.
+        if !processed_workspace_roots.insert(info.project_path.clone()) {
+            continue;
+        }
 
         let key = shared_target_key(&info.target_path);
         *owner_counts.entry(key.clone()).or_insert(0) += 1;
@@ -225,6 +234,8 @@ struct ResolvedManifest {
     target_path: PathBuf,
     has_target_override: bool,
     has_local_target_override: bool,
+    /// False when `cargo metadata` failed and the paths are guessed from the manifest.
+    from_metadata: bool,
 }
 
 fn resolve_manifest(manifest_path: &Path) -> Option<ResolvedManifest> {
@@ -272,6 +283,7 @@ fn resolve_manifest(manifest_path: &Path) -> Option<ResolvedManifest> {
                 target_path: target_dir,
                 has_target_override,
                 has_local_target_override,
+                from_metadata: true,
             })
         }
         Err(_) => {
@@ -295,6 +307,7 @@ fn resolve_manifest(manifest_path: &Path) -> Option<ResolvedManifest> {
                 target_path: fallback_target,
                 has_target_override,
                 has_local_target_override,
+                from_metadata: false,
             })
         }
     }
@@ -397,14 +410,33 @@ pub fn compute_directory_stats(dir: &Path) -> (u64, SystemTime) {
 
 /// Returns true if a `cargo build` (or any other cargo invocation) currently holds the
 /// exclusive lock cargo itself uses to coordinate concurrent access to this target
-/// directory (`<target_dir>/.cargo-lock`). Callers must skip cleaning such a target
-/// instead of deleting or pruning files out from under a build that is in progress.
+/// directory. Cargo locks per profile, so the lock files live in `<target_dir>/<profile>/`
+/// and, for cross builds, `<target_dir>/<triple>/<profile>/`. Callers must skip cleaning
+/// such a target instead of deleting or pruning files out from under a build that is in
+/// progress.
 ///
 /// No lock file present means no cargo process has ever built here (or it predates
 /// locking), which is not itself a sign of an active build, so that case returns false.
 pub fn is_build_running(target_dir: &Path) -> bool {
-    let lock_path = target_dir.join(".cargo-lock");
-    let file = match std::fs::OpenOptions::new().write(true).open(&lock_path) {
+    WalkDir::new(target_dir)
+        .min_depth(1)
+        .max_depth(2)
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_dir())
+        .any(|dir| {
+            CARGO_LOCK_FILES
+                .iter()
+                .any(|name| is_locked(&dir.path().join(name)))
+        })
+}
+
+/// Lock files Cargo holds in a profile directory while it runs. Newer versions split the
+/// original `.cargo-lock` and add one each for intermediate and final artifacts.
+const CARGO_LOCK_FILES: [&str; 3] = [".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"];
+
+fn is_locked(lock_path: &Path) -> bool {
+    let file = match std::fs::OpenOptions::new().write(true).open(lock_path) {
         Ok(file) => file,
         Err(_) => return false,
     };
@@ -512,20 +544,31 @@ mod tests {
     #[test]
     fn is_build_running_false_when_lock_file_is_unlocked() {
         let dir = unique_dir("unlocked");
-        File::create(dir.join(".cargo-lock")).unwrap();
+        std::fs::create_dir_all(dir.join("debug")).unwrap();
+        File::create(dir.join("debug").join(".cargo-lock")).unwrap();
         assert!(!is_build_running(&dir));
     }
 
     #[test]
-    fn is_build_running_true_while_lock_is_held() {
-        let dir = unique_dir("held");
-        let lock_path = dir.join(".cargo-lock");
-        let holder = File::create(&lock_path).unwrap();
-        holder.lock().unwrap();
+    fn is_build_running_true_while_a_profile_lock_is_held() {
+        for (i, lock) in [
+            "debug/.cargo-lock",
+            "release/.cargo-build-lock",
+            "x86_64-unknown-linux-gnu/debug/.cargo-lock",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let dir = unique_dir(&format!("held_{i}"));
+            let lock_path = dir.join(lock);
+            std::fs::create_dir_all(lock_path.parent().unwrap()).unwrap();
+            let holder = File::create(&lock_path).unwrap();
+            holder.lock().unwrap();
 
-        assert!(is_build_running(&dir));
+            assert!(is_build_running(&dir), "{lock}");
 
-        holder.unlock().unwrap();
-        assert!(!is_build_running(&dir));
+            holder.unlock().unwrap();
+            assert!(!is_build_running(&dir), "{lock}");
+        }
     }
 }

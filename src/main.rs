@@ -10,7 +10,7 @@ use broom::commands::{Command, SubcommandOptions};
 use broom::config::BroomConfig;
 use broom::discover::DiscoverOptions;
 use broom::report::{OutputFormat, parse_size_string};
-use broom::{BroomRunnerOptions, run_broom};
+use broom::{BroomRunnerOptions, DEFAULT_KEEP_DAYS, run_broom, shell_quote};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, ValueEnum)]
 pub enum CliOutputFormat {
@@ -200,6 +200,7 @@ fn main() -> ExitCode {
 
 pub fn run(mut cli: Cli, out: &mut dyn Write) -> Result<()> {
     let config = BroomConfig::load(cli.config.as_deref())?;
+    let rerun_args = rerun_args(&cli);
 
     let output_format = match cli.format {
         CliOutputFormat::Tty => OutputFormat::Tty,
@@ -254,7 +255,10 @@ pub fn run(mut cli: Cli, out: &mut dyn Write) -> Result<()> {
         .unwrap_or_else(|| PathBuf::from("."));
     let root_path = expand_tilde(root_path)?;
 
-    let keep_days = cli.keep_days.or(config.keep_days).unwrap_or(14);
+    let keep_days = cli
+        .keep_days
+        .or(config.keep_days)
+        .unwrap_or(DEFAULT_KEEP_DAYS);
     let keep_days_incremental = cli.keep_days_incremental.or(config.keep_days_incremental);
     let keep_days_doc = cli.keep_days_doc.or(config.keep_days_doc);
     let config_keep_size = config
@@ -301,9 +305,39 @@ pub fn run(mut cli: Cli, out: &mut dyn Write) -> Result<()> {
         output_format,
         color_mode,
         details: cli.details,
+        rerun_args,
     };
 
     run_broom(opts, out)
+}
+
+/// The arguments a rerun has to repeat so that it resolves the configuration the same way.
+fn rerun_args(cli: &Cli) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(config) = &cli.config {
+        args.push(format!(
+            "--config {}",
+            shell_quote(&config.to_string_lossy())
+        ));
+    }
+    if cli.keep_days == Some(DEFAULT_KEEP_DAYS) {
+        args.push(format!("--keep-days {DEFAULT_KEEP_DAYS}"));
+    }
+    let overrides = [
+        (cli.no_experimental_fine, "--no-experimental-fine"),
+        (cli.no_fine_only, "--no-fine-only"),
+        (cli.no_coarse_only, "--no-coarse-only"),
+        (cli.no_trash, "--no-trash"),
+        (cli.no_history, "--no-history"),
+        (cli.no_hidden, "--no-hidden"),
+    ];
+    args.extend(
+        overrides
+            .iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, flag)| flag.to_string()),
+    );
+    args
 }
 
 fn resolve_bool(enable: bool, disable: bool, config_value: Option<bool>) -> bool {
