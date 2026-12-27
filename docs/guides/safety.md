@@ -36,8 +36,8 @@ it needs `--dry-run` or `--yes`.
 - **Anything but a standard local target, wholesale.** A full removal only happens when the
   target directory is exactly `<workspace root>/target`. Symlinked targets and targets outside
   the workspace are skipped.
-- **A target that is being built.** Cargo holds a lock on `<target>/.cargo-lock` while it builds.
-  If that lock is taken, the target is skipped entirely, at both cleanup levels, instead of
+- **A target that is being built.** Cargo holds a lock file such as `<target>/<profile>/.cargo-lock`
+  while it builds. If a lock of any profile is taken, the target is skipped entirely, at both cleanup levels, instead of
   racing the build. The lock is also re-checked immediately before deletion.
 
 ## It fails instead of guessing

@@ -17,6 +17,7 @@ use anyhow::Result;
 use runemark::{ColorMode, Console, ProgressMode, ProgressSink, TerminalProgress};
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use discover::{DiscoverOptions, discover_targets, is_build_running};
 use history::{HistoryEntry, HistoryTrend};
@@ -27,6 +28,15 @@ use report::{
     BroomReportSummary, CleaningLevel, OutputFormat, ProjectActionResult, format_bytes,
     render_report,
 };
+
+/// `--keep-days` when neither the command line nor the configuration sets it.
+pub const DEFAULT_KEEP_DAYS: u64 = 14;
+
+/// An age threshold in days. Saturates, so an absurdly large value means "never old
+/// enough" instead of wrapping around to a short threshold.
+pub(crate) fn days(days: u64) -> Duration {
+    Duration::from_secs(days.saturating_mul(86400))
+}
 
 #[derive(Debug, Clone)]
 pub struct BroomRunnerOptions {
@@ -55,6 +65,10 @@ pub struct BroomRunnerOptions {
     pub color_mode: ColorMode,
     /// Show every finding in the report instead of the first few per group
     pub details: bool,
+    /// Command-line arguments, already shell-quoted, that `rerun_command` repeats because
+    /// they override a configuration file and the resolved options above don't show it
+    /// (`--config`, `--no-*`, an explicit default)
+    pub rerun_args: Vec<String>,
 }
 
 /// Records this run's resulting target sizes to the `--history` log and, if any of
@@ -119,7 +133,8 @@ fn record_history_at(
 /// the result plus the scanned path, with `--yes` in place of `--dry-run`/`--interactive`.
 pub fn rerun_command(opts: &BroomRunnerOptions) -> String {
     let mut parts: Vec<String> = vec!["cargo".into(), "broom".into(), "-y".into()];
-    if opts.keep_days != 14 {
+    parts.extend(opts.rerun_args.iter().cloned());
+    if opts.keep_days != DEFAULT_KEEP_DAYS {
         parts.push(format!("--keep-days {}", opts.keep_days));
     }
     if let Some(days) = opts.keep_days_incremental {
@@ -167,7 +182,7 @@ pub fn rerun_command(opts: &BroomRunnerOptions) -> String {
     parts.join(" ")
 }
 
-pub(crate) fn shell_quote(value: &str) -> String {
+pub fn shell_quote(value: &str) -> String {
     let plain = !value.is_empty()
         && value
             .chars()
@@ -619,6 +634,7 @@ mod rerun_command_tests {
             output_format: OutputFormat::Tty,
             color_mode: ColorMode::Never,
             details: false,
+            rerun_args: Vec::new(),
         };
         assert_eq!(
             rerun_command(&opts),

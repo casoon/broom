@@ -1,7 +1,7 @@
 use crate::discover::ProjectTarget;
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 #[derive(Debug, Clone)]
 pub struct LevelAOptions {
@@ -59,7 +59,7 @@ pub fn evaluate_coarse(target: &ProjectTarget, options: &LevelAOptions) -> Coars
         return CoarseVerdict::Protected(why);
     }
 
-    let age_limit = Duration::from_secs(options.keep_days * 86400);
+    let age_limit = crate::days(options.keep_days);
     let idle = SystemTime::now().duration_since(target.last_modified);
     // A timestamp in the future counts as fresh.
     if !matches!(idle, Ok(elapsed) if elapsed >= age_limit) {
@@ -160,6 +160,7 @@ fn remove_dir_all_safe(path: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::time::Duration;
 
     fn target_with(owner_count: usize, age_days: u64, size_bytes: u64) -> ProjectTarget {
         ProjectTarget {
@@ -192,6 +193,19 @@ mod tests {
             keep_size_bytes: Some(50_000_000),
         };
         assert!(!should_clean_coarse(&target, &options));
+    }
+
+    #[test]
+    fn should_clean_coarse_false_for_keep_days_beyond_the_seconds_range() {
+        // 213503982334602 * 86400 exceeds u64 and would wrap around to a few hours.
+        let target = target_with(1, 30, 100_000_000);
+        for keep_days in [213_503_982_334_602, u64::MAX] {
+            let options = LevelAOptions {
+                keep_days,
+                keep_size_bytes: None,
+            };
+            assert!(!should_clean_coarse(&target, &options));
+        }
     }
 
     #[test]

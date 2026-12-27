@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Discovery:** independent projects inside a workspace directory, such as an excluded `fuzz/`
+  crate, are now found and cleaned with their own target.
+- **Experimental fine:** older duplicates of a fingerprint are only pruned once they exceed
+  `--keep-days`, so two versions of a crate that are both in use no longer evict each other.
+- **Registry:** crates with a hyphen in their version, such as pre-releases, are now recognised
+  and removed when no `Cargo.lock` refers to them.
+
+### Fixed
+
+- **Discovery:** a workspace with members outside its directory, or whose members are found
+  before its root, is no longer mistaken for a shared target and skipped.
+- **Policy:** very large `--keep-days` values no longer wrap around and select recent targets.
+- **Registry:** referenced crates with a hyphen in their build metadata, such as
+  `toml-1.1.2+spec-1.1.0`, are no longer removed. The suggested command repeats `--hidden`,
+  `--skip` and `--ignore`.
+- **Reports:** `rerun_command` repeats `--config`, `--no-*` flags and an explicit default
+  `--keep-days`, so it no longer cleans more than the dry run showed when a configuration file
+  sets other values.
+- **Safety:** targets with a running build are now actually skipped. The lock was looked up in `target/` instead of
+  the profile directories, so a target could be cleaned while Cargo was building in it.
+
 ## [0.2.3] - 2026-12-21
 
 ### Added

@@ -23,8 +23,9 @@ Without a path it scans the current directory. `root_path` in the
 2. For each manifest it runs `cargo metadata --no-deps`. That returns the workspace root and
    the target directory Cargo would really use, including `CARGO_TARGET_DIR` and
    `.cargo/config.toml` overrides.
-3. Members of a workspace that has already been resolved are skipped, so a workspace appears
-   once, under its root package or first member.
+3. All members of a workspace count as one project, wherever they live, so a workspace appears
+   once, under its root package or first member. An independent project inside a workspace
+   directory, such as an excluded `fuzz/` crate, is listed with its own target.
 4. Target directories that do not exist on disk are dropped. What remains is measured: total
    size and newest modification time.
 5. If several projects resolve to the same target directory, it is listed once with the number
@@ -34,7 +35,7 @@ Without a path it scans the current directory. `root_path` in the
 
 If `cargo metadata` fails for a manifest, for example because it is invalid, cargo-broom falls
 back to `<project>/target` and treats the project as overridden when `CARGO_TARGET_DIR` is set
-or `.cargo/config.toml` exists.
+or `.cargo/config.toml` exists. Such a manifest inside another project is ignored.
 
 ## See what is there first
 

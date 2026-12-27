@@ -6,7 +6,7 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 use walkdir::WalkDir;
 
 use crate::discover::ProjectTarget;
@@ -118,7 +118,7 @@ pub fn clean_fine_with_hashes(
     let mut files_to_remove: HashSet<PathBuf> = HashSet::new();
 
     let now = SystemTime::now();
-    let age_threshold = Duration::from_secs(options.keep_days * 86400);
+    let age_threshold = crate::days(options.keep_days);
 
     // Clean target/doc if --clean-doc is requested (and older than keep_days_doc if set)
     if options.clean_doc {
@@ -221,10 +221,14 @@ pub fn clean_fine_with_hashes(
                 // Multiple fingerprints for crate: sort by mtime descending
                 crate_fps.sort_by_key(|entry| std::cmp::Reverse(entry.mtime));
                 // Keep newest fingerprint (index 0) unless it no longer matches a kept
-                // toolchain; mark all older ones as stale regardless.
+                // toolchain. Older ones may still be in use (two versions or feature sets
+                // of one crate, projects sharing a target), so they must expire as well.
                 for (i, fp) in crate_fps.iter().enumerate() {
+                    let is_old = now
+                        .duration_since(fp.mtime)
+                        .is_ok_and(|elapsed| elapsed >= age_threshold);
                     let is_toolchain_mismatch = is_toolchain_stale(fp, toolchain_hashes);
-                    if i > 0 || is_toolchain_mismatch {
+                    if (i > 0 && is_old) || is_toolchain_mismatch {
                         stale_fingerprints += 1;
                         collect_stale_artifacts(&profile, fp, &mut files_to_remove);
                     }
@@ -393,7 +397,7 @@ fn is_dir_old_enough(dir: &Path, min_days: Option<u64>, now: SystemTime) -> bool
         return true;
     };
     let latest = crate::discover::compute_directory_stats(dir).1;
-    let limit = Duration::from_secs(days * 86400);
+    let limit = crate::days(days);
     now.duration_since(latest)
         .is_ok_and(|elapsed| elapsed >= limit)
 }
@@ -593,6 +597,7 @@ fn is_executable(_path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     fn unique_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -753,6 +758,32 @@ mod tests {
             "older duplicate fingerprint should be removed"
         );
         assert!(new_fp.exists(), "newest fingerprint must be kept");
+    }
+
+    #[test]
+    fn clean_fine_keeps_duplicates_within_threshold() {
+        let root = unique_dir("dup_fresh");
+        let target_dir = root.join("target");
+        let fps = [("1111111111111111", 5), ("2222222222222222", 1)].map(|(hash, age)| {
+            make_fingerprint(
+                &target_dir,
+                "mycrate",
+                hash,
+                days_ago(age),
+                DEFAULT_RUSTC_HASH,
+            )
+        });
+
+        let target = make_project_target(&root);
+        let options = LevelBOptions {
+            keep_days: 14,
+            experimental_fingerprints: true,
+            ..Default::default()
+        };
+        let summary = clean_fine(&target, &options, false).unwrap();
+
+        assert_eq!(summary.stale_fingerprints, 0);
+        assert!(fps.iter().all(|fp| fp.exists()));
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use cargo_metadata::semver::Version;
 use runemark::{Console, Finding, FindingGroup, Location, Metric, NextStep, Report, Tone, Verdict};
 use std::collections::HashSet;
 use std::fs;
@@ -190,10 +191,23 @@ pub fn run_registry(
     }
 
     if dry_run && total_reclaimable > 0 {
-        let cmd = format!(
-            "cargo broom registry -y {}",
+        // The discovery options decide which `Cargo.lock` files count as references.
+        let mut cmd = String::from("cargo broom registry -y");
+        if discover_opts.hidden {
+            cmd.push_str(" --hidden");
+        }
+        for (flag, patterns) in [
+            ("--skip", &discover_opts.skip_patterns),
+            ("--ignore", &discover_opts.ignore_patterns),
+        ] {
+            for pattern in patterns {
+                cmd.push_str(&format!(" {flag} {}", crate::shell_quote(pattern)));
+            }
+        }
+        cmd.push_str(&format!(
+            " {}",
             crate::shell_quote(&root_path.to_string_lossy())
-        );
+        ));
         let step = NextStep::new(format!(
             "Run `{cmd}` to reclaim {}",
             format_bytes(total_reclaimable)
@@ -252,13 +266,34 @@ fn compute_dir_bytes(dir: &Path) -> u64 {
         .sum()
 }
 
+/// Splits `<name>-<version>`. Both parts can contain hyphens (`sha-1-0.10.1`,
+/// `toml-1.1.2+spec-1.1.0`), but a crate name never contains a dot, so only the real
+/// boundary is followed by a complete semver version.
 fn split_crate_name_version(stem: &str) -> Option<(&str, &str)> {
-    let idx = stem.rfind('-')?;
-    let (name, ver) = stem.split_at(idx);
-    let ver = &ver[1..];
-    if !ver.is_empty() && ver.chars().next()?.is_ascii_digit() {
-        Some((name, ver))
-    } else {
-        None
+    stem.match_indices('-')
+        .map(|(idx, _)| (&stem[..idx], &stem[idx + 1..]))
+        .find(|(_, version)| Version::parse(version).is_ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_crate_name_version;
+
+    #[test]
+    fn split_crate_name_version_finds_the_version_boundary() {
+        for (stem, expected) in [
+            ("serde-1.0.200", Some(("serde", "1.0.200"))),
+            ("sha-1-0.10.1", Some(("sha-1", "0.10.1"))),
+            ("toml-1.1.2+spec-1.1.0", Some(("toml", "1.1.2+spec-1.1.0"))),
+            (
+                "wasi-0.11.1+wasi-snapshot-preview1",
+                Some(("wasi", "0.11.1+wasi-snapshot-preview1")),
+            ),
+            ("dugong-0.8.0-alpha.5", Some(("dugong", "0.8.0-alpha.5"))),
+            ("foo-1.0.0-2", Some(("foo", "1.0.0-2"))),
+            ("no-version", None),
+        ] {
+            assert_eq!(split_crate_name_version(stem), expected, "{stem}");
+        }
     }
 }

@@ -182,6 +182,16 @@ fn test_level_b_fine_cleaning() {
         "old rlib binary bytes",
     )
     .unwrap();
+    let old = filetime::FileTime::from_system_time(
+        std::time::SystemTime::now() - std::time::Duration::from_secs(30 * 86400),
+    );
+    for path in [
+        old_fp_dir.join("invokation-00000"),
+        old_fp_dir.join("lib-dummy-pkg.json"),
+        old_fp_dir,
+    ] {
+        filetime::set_file_mtime(path, old).unwrap();
+    }
 
     let opts = DiscoverOptions::default();
     let targets = discover_targets(&ws, &opts).unwrap();
@@ -380,6 +390,7 @@ fn test_run_broom_dry_run_json() {
         output_format: OutputFormat::Json,
         color_mode: ColorMode::Never,
         details: false,
+        rerun_args: Vec::new(),
     };
 
     run_broom(opts, &mut out).unwrap();
@@ -399,7 +410,7 @@ fn test_run_broom_dry_run_json() {
 fn test_run_broom_skips_target_with_active_build_lock() {
     isolate_env();
     let ws = create_temp_workspace("locked_target");
-    let lock_path = ws.join("target").join(".cargo-lock");
+    let lock_path = ws.join("target").join("debug").join(".cargo-lock");
     let holder = fs::File::create(&lock_path).unwrap();
     holder.lock().unwrap();
 
@@ -429,6 +440,7 @@ fn test_run_broom_skips_target_with_active_build_lock() {
         output_format: OutputFormat::Json,
         color_mode: ColorMode::Never,
         details: false,
+        rerun_args: Vec::new(),
     };
 
     run_broom(opts, &mut out).unwrap();
@@ -804,6 +816,7 @@ fn dry_run_opts(root: PathBuf, format: OutputFormat) -> BroomRunnerOptions {
         output_format: format,
         color_mode: ColorMode::Never,
         details: false,
+        rerun_args: Vec::new(),
     }
 }
 
@@ -851,12 +864,7 @@ fn next_step_command_reproduces_active_flags_and_path() {
     opts.trash = true;
 
     // Windows paths contain backslashes, so the command quotes them.
-    let path = ws.display().to_string();
-    let path = if path.contains('\\') {
-        format!("'{path}'")
-    } else {
-        path
-    };
+    let path = broom::shell_quote(&ws.to_string_lossy());
     let expected =
         format!("cargo broom -y --keep-days 0 --keep-size 1B --clean-doc --trash {path}");
     let mut out = Vec::new();
@@ -875,6 +883,94 @@ fn rerun_command_quotes_unusual_paths_and_patterns() {
         broom::rerun_command(&opts),
         "cargo broom -y --skip 'node modules' '/tmp/my projects'"
     );
+}
+
+/// Overrides of a configuration file are invisible in the resolved options, so the
+/// suggested command has to repeat them or it would clean more than the dry run showed.
+#[test]
+fn cli_rerun_command_repeats_config_overrides() {
+    isolate_env();
+    let ws = create_temp_workspace("rerun_overrides");
+    let config = ws.join("broom.toml");
+    fs::write(&config, "keep_days = 0\nexperimental_fine = true\n").unwrap();
+
+    let output = cargo_broom_command()
+        .args(["--dry-run", "--format", "json", "--keep-days", "14"])
+        .args(["--no-experimental-fine", "--config"])
+        .arg(&config)
+        .arg(&ws)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["total_reclaimed_bytes"], 0);
+    assert_eq!(
+        json["rerun_command"],
+        format!(
+            "cargo broom -y --config {} --keep-days 14 --no-experimental-fine {}",
+            broom::shell_quote(&config.to_string_lossy()),
+            broom::shell_quote(&ws.to_string_lossy())
+        )
+    );
+
+    let _ = fs::remove_dir_all(ws);
+}
+
+/// A workspace owns its target once, even when its members live outside its directory.
+#[test]
+fn test_discover_targets_counts_a_workspace_with_outside_members_once() {
+    isolate_env();
+    let parent = create_temp_parent("outside_members");
+    let ws = parent.join("ws");
+    fs::create_dir_all(ws.join("target")).unwrap();
+    fs::write(
+        ws.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"../a\", \"../b\"]\nresolver = \"2\"\n",
+    )
+    .unwrap();
+    for name in ["a", "b"] {
+        create_crate(&parent.join(name), name, None);
+        let manifest = parent.join(name).join("Cargo.toml");
+        let content = fs::read_to_string(&manifest).unwrap();
+        fs::write(
+            &manifest,
+            content.replace("[package]\n", "[package]\nworkspace = \"../ws\"\n"),
+        )
+        .unwrap();
+    }
+
+    let targets = discover_targets(&parent, &DiscoverOptions::default()).unwrap();
+    assert_eq!(targets.len(), 1, "{targets:#?}");
+    assert_eq!(targets[0].owner_count, 1);
+
+    let _ = fs::remove_dir_all(&parent);
+}
+
+/// An independent project inside a workspace directory (e.g. `fuzz/`) has its own target.
+/// A nested manifest Cargo rejects stays out: its `target` may not be build output at all.
+#[test]
+fn test_discover_targets_finds_nested_independent_projects() {
+    isolate_env();
+    let root = create_temp_workspace("nested_projects");
+    let fuzz = root.join("fuzz");
+    create_crate(&fuzz, "fuzzy", None);
+    let manifest = fs::read_to_string(fuzz.join("Cargo.toml")).unwrap();
+    fs::write(fuzz.join("Cargo.toml"), manifest + "\n[workspace]\n").unwrap();
+    fs::create_dir_all(fuzz.join("target")).unwrap();
+    let broken = root.join("tests").join("broken");
+    fs::create_dir_all(broken.join("target")).unwrap();
+    fs::write(broken.join("Cargo.toml"), "not a manifest").unwrap();
+
+    let targets = discover_targets(&root, &DiscoverOptions::default()).unwrap();
+    let names: Vec<_> = targets.iter().map(|t| t.project_name.as_str()).collect();
+    assert_eq!(names, ["fuzzy", "dummy-pkg"]);
+    assert!(targets.iter().all(|t| t.owner_count == 1));
+
+    let _ = fs::remove_dir_all(&root);
 }
 
 fn workspace_with_caches(name: &str) -> PathBuf {
@@ -1089,7 +1185,10 @@ fn cli_registry_next_step_includes_root_path() {
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
-        stdout.contains(&format!("cargo broom registry -y {}", scan_root.display())),
+        stdout.contains(&format!(
+            "cargo broom registry -y {}",
+            broom::shell_quote(&scan_root.to_string_lossy())
+        )),
         "{stdout}"
     );
 

@@ -75,9 +75,11 @@ as one each.
 ## Experimental fingerprint pruning
 
 `--experimental-fine` looks at `target/<profile>/.fingerprint`. Per crate and target kind (e.g.
-`lib`, `bin`, `test`) it keeps the newest fingerprint and marks older duplicates as stale; a
-single fingerprint is stale when it is older than `--keep-days`, or, with `--toolchains`/`--installed`,
-when it was built by a toolchain you no longer keep. Stale fingerprints are removed together with
+`lib`, `bin`, `test`) it keeps the newest of several fingerprints and marks the others as stale once
+they are older than `--keep-days`; a single fingerprint is stale when it is older than `--keep-days`.
+With `--toolchains`/`--installed`, every fingerprint built by a toolchain you no longer keep is stale
+as well. The age is the time of the last build, not of the last use: an artifact that is still needed
+but was built longer ago is rebuilt after pruning. Stale fingerprints are removed together with
 their matching artifacts.
 
 Every entry is checked against its fingerprint JSON. If that cannot be read, the project is
