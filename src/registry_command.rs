@@ -221,12 +221,13 @@ pub fn run_registry(
 }
 
 /// Every `Cargo.lock` that cannot be evaluated is an error: its crates would otherwise count
-/// as unreferenced and be deleted.
+/// as unreferenced and be deleted. So is finding none at all, which would select every crate.
 fn collect_active_lock_dependencies(
     root: &Path,
     discover_opts: &DiscoverOptions,
 ) -> Result<HashSet<(String, String)>> {
     let mut active = HashSet::new();
+    let mut found_lockfile = false;
     // The root is always scanned, whatever its name: leaving it out would leave no references.
     let walker = WalkDir::new(root).into_iter().filter_entry(|e| {
         e.depth() == 0 || (e.file_name() != "target" && should_enter_entry(e, discover_opts))
@@ -243,6 +244,7 @@ fn collect_active_lock_dependencies(
         };
         // Not `is_file()`: a symlinked `Cargo.lock` refers to crates as well.
         if entry.file_name() == "Cargo.lock" && !entry.file_type().is_dir() {
+            found_lockfile = true;
             fs::read_to_string(entry.path())
                 .map_err(anyhow::Error::from)
                 .and_then(|content| parse_cargo_lock_packages(&content, &mut active))
@@ -253,6 +255,13 @@ fn collect_active_lock_dependencies(
                     )
                 })?;
         }
+    }
+    if !found_lockfile {
+        anyhow::bail!(
+            "no Cargo.lock found below {}, so every crate in the registry would count as unused; \
+             pass the directory that holds your projects",
+            root.display()
+        );
     }
     Ok(active)
 }

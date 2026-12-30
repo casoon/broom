@@ -1161,6 +1161,7 @@ fn cli_registry_next_step_includes_root_path() {
 
     let scan_root = parent.join("projects");
     fs::create_dir_all(&scan_root).unwrap();
+    fs::write(scan_root.join("Cargo.lock"), "version = 4\n").unwrap();
 
     let output = registry_command(&cargo_home)
         .args(["--dry-run", "--color", "never"])
@@ -1273,6 +1274,39 @@ fn cli_registry_refuses_a_root_it_cannot_scan() {
     let _ = fs::remove_dir_all(&parent);
 }
 
+/// Without any `Cargo.lock` every crate would count as unreferenced, so nothing is removed,
+/// whether there is none or `--skip` leaves out the only one.
+#[test]
+fn cli_registry_refuses_a_root_without_a_lockfile() {
+    isolate_env();
+    let parent = create_temp_parent("reg_no_lock");
+    let (cargo_home, archive, sources) = registry_with_used_pkg(&parent);
+    let root = parent.join("projects");
+    fs::create_dir_all(root.join("only")).unwrap();
+
+    let refuses = |args: &[&str]| {
+        let output = registry_command(&cargo_home)
+            .args(args)
+            .arg(&root)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("no Cargo.lock found"),
+            "{args:?}"
+        );
+        assert!(archive.exists(), "{args:?}");
+        assert!(sources.exists(), "{args:?}");
+    };
+    refuses(&["-y"]);
+    refuses(&["--dry-run"]);
+
+    fs::write(root.join("only/Cargo.lock"), "version = 4\n").unwrap();
+    refuses(&["-y", "--skip", "only"]);
+
+    let _ = fs::remove_dir_all(&parent);
+}
+
 /// Regression test: a `Cargo.lock` with conflict markers was ignored, so the crates it
 /// refers to were removed.
 #[test]
@@ -1282,6 +1316,7 @@ fn cli_registry_refuses_an_unparseable_lockfile_unless_skipped() {
     let (cargo_home, archive, sources) = registry_with_used_pkg(&parent);
     let project = parent.join("projects/conflicted");
     fs::create_dir_all(&project).unwrap();
+    fs::write(parent.join("projects/Cargo.lock"), "version = 4\n").unwrap();
     fs::write(
         project.join("Cargo.lock"),
         "<<<<<<< HEAD\n[[package]]\nname = \"used-pkg\"\nversion = \"1.0.0\"\n=======\n",

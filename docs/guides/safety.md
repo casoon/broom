@@ -51,8 +51,9 @@ it needs `--dry-run` or `--yes`.
   there), not just against the directory naming pattern.
 - Filesystem errors during deletion are reported per project and make the run fail.
 - Invalid configuration files and unknown keys are errors, not silently ignored.
-- `cargo broom registry` stops before deleting anything if it cannot scan the root directory or
-  cannot read or parse a `Cargo.lock` below it. Exclude such a file's directory with `--skip`.
+- `cargo broom registry` stops before deleting anything if it cannot scan the root directory,
+  finds no `Cargo.lock` below it, or cannot read or parse one. Exclude the directory of an
+  unreadable file with `--skip`.
 
 ## Age is measured by modification time
 
