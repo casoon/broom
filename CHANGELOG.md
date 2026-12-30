@@ -26,7 +26,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Registry:** cleanup stops with an error when the root cannot be scanned or a `Cargo.lock`
   cannot be read or parsed, instead of removing the crates as unreferenced. A mistyped path no
   longer empties the registry.
-- **Registry:** symlinked `Cargo.lock` files are now evaluated.
+- **Registry:** symlinked `Cargo.lock` files are now evaluated, and the root is scanned even if
+  its name matches `--skip` or `--ignore`.
 - **Reports:** `rerun_command` repeats `--config`, `--no-*` flags and an explicit default
   `--keep-days`, so it no longer cleans more than the dry run showed when a configuration file
   sets other values.

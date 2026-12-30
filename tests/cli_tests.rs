@@ -1208,6 +1208,14 @@ fn cli_registry_cleans_unreferenced_cache_and_src_only() {
     )
     .unwrap();
 
+    let dry_run = registry_command(&cargo_home)
+        .args(["--dry-run", "--format", "json"])
+        .arg(&scan_root)
+        .output()
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&dry_run.stdout).unwrap();
+    assert_eq!(json["total_reclaimable_bytes"], 18);
+
     let output = registry_command(&cargo_home)
         .args(["-y", "--format", "json"])
         .arg(&scan_root)
@@ -1326,6 +1334,42 @@ fn cli_registry_keeps_crates_of_a_symlinked_lockfile() {
     assert!(output.status.success());
     assert!(archive.exists());
     assert!(sources.exists());
+
+    let _ = fs::remove_dir_all(&parent);
+}
+
+/// Regression test: a skip pattern or a `target` directory name that matched the scanned root
+/// itself left no `Cargo.lock` to scan, so every crate was removed.
+#[test]
+fn cli_registry_scans_the_root_whatever_its_name() {
+    isolate_env();
+    let parent = create_temp_parent("reg_root_name");
+    let (cargo_home, archive, sources) = registry_with_used_pkg(&parent);
+
+    for name in ["code", "target"] {
+        let root = parent.join(name);
+        fs::create_dir_all(root.join("target/package")).unwrap();
+        fs::write(
+            root.join("Cargo.lock"),
+            "[[package]]\nname = \"used-pkg\"\nversion = \"1.0.0\"\n",
+        )
+        .unwrap();
+        // Build output below the root is not scanned.
+        fs::write(root.join("target/package/Cargo.lock"), "not a lockfile").unwrap();
+
+        let output = registry_command(&cargo_home)
+            .args(["-y", "--skip", "code"])
+            .arg(&root)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(archive.exists(), "{name}");
+        assert!(sources.exists(), "{name}");
+    }
 
     let _ = fs::remove_dir_all(&parent);
 }

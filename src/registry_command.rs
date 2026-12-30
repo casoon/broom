@@ -227,11 +227,9 @@ fn collect_active_lock_dependencies(
     discover_opts: &DiscoverOptions,
 ) -> Result<HashSet<(String, String)>> {
     let mut active = HashSet::new();
+    // The root is always scanned, whatever its name: leaving it out would leave no references.
     let walker = WalkDir::new(root).into_iter().filter_entry(|e| {
-        if e.depth() > 0 && e.file_name() == "target" {
-            return false;
-        }
-        should_enter_entry(e, discover_opts)
+        e.depth() == 0 || (e.file_name() != "target" && should_enter_entry(e, discover_opts))
     });
     for entry in walker {
         let entry = match entry {
@@ -309,6 +307,8 @@ mod tests {
             ("dugong-0.8.0-alpha.5", Some(("dugong", "0.8.0-alpha.5"))),
             ("foo-1.0.0-2", Some(("foo", "1.0.0-2"))),
             ("no-version", None),
+            ("größe-1.0.0", Some(("größe", "1.0.0"))),
+            ("a-ß-€", None),
         ] {
             assert_eq!(split_crate_name_version(stem), expected, "{stem}");
         }
