@@ -48,7 +48,7 @@ pub fn run_registry(
     }
 
     // Step 1: Collect all (crate_name, version) pairs referenced in Cargo.lock files under root_path
-    let active_crates = collect_active_lock_dependencies(root_path, discover_opts);
+    let active_crates = collect_active_lock_dependencies(root_path, discover_opts)?;
 
     // Step 2: Scan registry/cache subdirectories for .crate files
     let cache_dir = registry_dir.join("cache");
@@ -220,10 +220,12 @@ pub fn run_registry(
     Ok(())
 }
 
+/// Every `Cargo.lock` that cannot be evaluated is an error: its crates would otherwise count
+/// as unreferenced and be deleted.
 fn collect_active_lock_dependencies(
     root: &Path,
     discover_opts: &DiscoverOptions,
-) -> HashSet<(String, String)> {
+) -> Result<HashSet<(String, String)>> {
     let mut active = HashSet::new();
     let walker = WalkDir::new(root).into_iter().filter_entry(|e| {
         if e.depth() > 0 && e.file_name() == "target" {
@@ -231,21 +233,35 @@ fn collect_active_lock_dependencies(
         }
         should_enter_entry(e, discover_opts)
     });
-    for entry in walker.filter_map(|e| e.ok()) {
-        if entry.file_type().is_file()
-            && entry.file_name() == "Cargo.lock"
-            && let Ok(content) = fs::read_to_string(entry.path())
-        {
-            parse_cargo_lock_packages(&content, &mut active);
+    for entry in walker {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) if err.depth() == 0 => {
+                return Err(err).with_context(|| {
+                    format!("cannot scan {} for Cargo.lock files", root.display())
+                });
+            }
+            Err(_) => continue,
+        };
+        // Not `is_file()`: a symlinked `Cargo.lock` refers to crates as well.
+        if entry.file_name() == "Cargo.lock" && !entry.file_type().is_dir() {
+            fs::read_to_string(entry.path())
+                .map_err(anyhow::Error::from)
+                .and_then(|content| parse_cargo_lock_packages(&content, &mut active))
+                .with_context(|| {
+                    format!(
+                        "cannot tell which crates {} uses; fix it or exclude it with --skip",
+                        entry.path().display()
+                    )
+                })?;
         }
     }
-    active
+    Ok(active)
 }
 
-fn parse_cargo_lock_packages(content: &str, out: &mut HashSet<(String, String)>) {
-    if let Ok(toml_val) = toml::from_str::<toml::Value>(content)
-        && let Some(packages) = toml_val.get("package").and_then(|p| p.as_array())
-    {
+fn parse_cargo_lock_packages(content: &str, out: &mut HashSet<(String, String)>) -> Result<()> {
+    let toml_val: toml::Value = toml::from_str(content)?;
+    if let Some(packages) = toml_val.get("package").and_then(|p| p.as_array()) {
         for pkg in packages {
             let name = pkg.get("name").and_then(|n| n.as_str());
             let version = pkg.get("version").and_then(|v| v.as_str());
@@ -254,6 +270,7 @@ fn parse_cargo_lock_packages(content: &str, out: &mut HashSet<(String, String)>)
             }
         }
     }
+    Ok(())
 }
 
 fn compute_dir_bytes(dir: &Path) -> u64 {

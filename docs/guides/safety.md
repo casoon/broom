@@ -33,6 +33,8 @@ it needs `--dry-run` or `--yes`.
   is inactive would break the others. Such a target is never selected for a full removal.
 - **Overridden targets, wholesale.** A target directory moved by `CARGO_TARGET_DIR` or
   `build.target-dir` in `.cargo/config.toml` is never removed as a whole.
+- **A target directory that contains the project.** With `target-dir = "."`, directories such as
+  `doc/` can be the project's own. Selective cleanup refuses such a target.
 - **Anything but a standard local target, wholesale.** A full removal only happens when the
   target directory is exactly `<workspace root>/target`. Symlinked targets and targets outside
   the workspace are skipped.
@@ -49,6 +51,8 @@ it needs `--dry-run` or `--yes`.
   there), not just against the directory naming pattern.
 - Filesystem errors during deletion are reported per project and make the run fail.
 - Invalid configuration files and unknown keys are errors, not silently ignored.
+- `cargo broom registry` stops before deleting anything if it cannot scan the root directory or
+  cannot read or parse a `Cargo.lock` below it. Exclude such a file's directory with `--skip`.
 
 ## Age is measured by modification time
 

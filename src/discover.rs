@@ -417,10 +417,14 @@ pub fn compute_directory_stats(dir: &Path) -> (u64, SystemTime) {
 ///
 /// No lock file present means no cargo process has ever built here (or it predates
 /// locking), which is not itself a sign of an active build, so that case returns false.
+///
+/// Symlinked profile directories (`target/debug` on a RAM disk, for example) are followed,
+/// because fine cleaning follows them too.
 pub fn is_build_running(target_dir: &Path) -> bool {
     WalkDir::new(target_dir)
         .min_depth(1)
         .max_depth(2)
+        .follow_links(true)
         .into_iter()
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_dir())

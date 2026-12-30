@@ -1,7 +1,7 @@
 use crate::discover::ProjectTarget;
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 #[derive(Debug, Clone)]
 pub struct LevelAOptions {
@@ -55,22 +55,37 @@ impl CoarseVerdict {
 
 /// Evaluates a target for Level A (coarse / full target removal) and says why not.
 pub fn evaluate_coarse(target: &ProjectTarget, options: &LevelAOptions) -> CoarseVerdict {
-    if let Some(why) = protected_reason(target) {
+    decide_coarse(
+        protected_reason(target),
+        SystemTime::now().duration_since(target.last_modified).ok(),
+        target.size_bytes,
+        options,
+    )
+}
+
+/// The decision behind [`evaluate_coarse`], free of filesystem and clock access. `idle` is
+/// the time since the last activity, `None` for a timestamp in the future, which counts as
+/// fresh.
+fn decide_coarse(
+    protected: Option<&'static str>,
+    idle: Option<Duration>,
+    size_bytes: u64,
+    options: &LevelAOptions,
+) -> CoarseVerdict {
+    if let Some(why) = protected {
         return CoarseVerdict::Protected(why);
     }
 
     let age_limit = crate::days(options.keep_days);
-    let idle = SystemTime::now().duration_since(target.last_modified);
-    // A timestamp in the future counts as fresh.
-    if !matches!(idle, Ok(elapsed) if elapsed >= age_limit) {
+    if !idle.is_some_and(|elapsed| elapsed >= age_limit) {
         return CoarseVerdict::TooRecent {
-            idle_days: idle.map(|d| d.as_secs() / 86400).unwrap_or(0),
+            idle_days: idle.map_or(0, |d| d.as_secs() / 86400),
         };
     }
 
     match options.keep_size_bytes {
-        Some(keep_bytes) if target.size_bytes < keep_bytes => CoarseVerdict::BelowKeepSize {
-            size_bytes: target.size_bytes,
+        Some(keep_bytes) if size_bytes < keep_bytes => CoarseVerdict::BelowKeepSize {
+            size_bytes,
             keep_bytes,
         },
         _ => CoarseVerdict::Eligible,
@@ -145,7 +160,7 @@ fn protected_reason(target: &ProjectTarget) -> Option<&'static str> {
     }
 }
 
-fn normalize_path(path: PathBuf) -> PathBuf {
+pub(crate) fn normalize_path(path: PathBuf) -> PathBuf {
     path.canonicalize().unwrap_or(path)
 }
 
@@ -156,11 +171,49 @@ fn remove_dir_all_safe(path: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// A target is only eligible when nothing protects it and it is old and large enough,
+    /// for every possible age, size and threshold.
+    #[kani::proof]
+    fn eligible_only_when_unprotected_old_and_large() {
+        let protected: bool = kani::any();
+        let secs: Option<u64> = kani::any();
+        let nanos: u32 = kani::any_where(|n| *n < 1_000_000_000);
+        let size_bytes: u64 = kani::any();
+        let options = LevelAOptions {
+            keep_days: kani::any(),
+            keep_size_bytes: kani::any(),
+        };
+
+        let verdict = decide_coarse(
+            protected.then_some("protected"),
+            secs.map(|secs| Duration::new(secs, nanos)),
+            size_bytes,
+            &options,
+        );
+
+        if matches!(verdict, CoarseVerdict::Eligible) {
+            assert!(!protected);
+            // The one saturated threshold, u64::MAX seconds, is 584 billion years.
+            assert!(secs.is_some_and(|secs| {
+                secs == u64::MAX || u128::from(secs) >= u128::from(options.keep_days) * 86400
+            }));
+            assert!(
+                options
+                    .keep_size_bytes
+                    .is_none_or(|keep| size_bytes >= keep)
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
-    use std::time::Duration;
 
     fn target_with(owner_count: usize, age_days: u64, size_bytes: u64) -> ProjectTarget {
         ProjectTarget {
@@ -244,6 +297,72 @@ mod tests {
 
         let eligible = evaluate_coarse(&target_with(1, 30, 100_000_000), &options);
         assert_eq!(eligible.skip_reason(), None);
+    }
+
+    #[test]
+    fn evaluate_coarse_keep_size_is_inclusive() {
+        let options = LevelAOptions {
+            keep_days: 14,
+            keep_size_bytes: Some(50_000_000),
+        };
+        assert_eq!(
+            evaluate_coarse(&target_with(1, 30, 50_000_000), &options),
+            CoarseVerdict::Eligible
+        );
+        assert!(matches!(
+            evaluate_coarse(&target_with(1, 30, 49_999_999), &options),
+            CoarseVerdict::BelowKeepSize { .. }
+        ));
+    }
+
+    /// An old target at `<root>/<name>` that no discovery flag marks as overridden or
+    /// shared, so only the checks on the path itself can protect it.
+    fn unflagged_target(root: &Path, name: &str) -> ProjectTarget {
+        ProjectTarget {
+            project_path: root.to_path_buf(),
+            target_path: root.join(name),
+            ..target_with(1, 999, 100_000_000)
+        }
+    }
+
+    #[test]
+    fn clean_coarse_refuses_a_directory_other_than_the_projects_target() {
+        let root =
+            std::env::temp_dir().join(format!("broom_level_a_nonstandard_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("target")).unwrap();
+        std::fs::create_dir_all(root.join("sources")).unwrap();
+
+        let target = unflagged_target(&root, "sources");
+        assert_eq!(
+            evaluate_coarse(&target, &LevelAOptions::default()),
+            CoarseVerdict::Protected("non-standard target location")
+        );
+        assert!(clean_coarse(&target, false, false).is_err());
+        assert!(root.join("sources").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clean_coarse_refuses_a_symlinked_target() {
+        let root =
+            std::env::temp_dir().join(format!("broom_level_a_symlink_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere"), root.join("target")).unwrap();
+
+        let target = unflagged_target(&root, "target");
+        assert_eq!(
+            evaluate_coarse(&target, &LevelAOptions::default()),
+            CoarseVerdict::Protected("target is a symlink")
+        );
+        assert!(clean_coarse(&target, false, false).is_err());
+        assert!(root.join("target").is_symlink());
+        assert!(root.join("elsewhere").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

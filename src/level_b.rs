@@ -10,6 +10,7 @@ use std::time::SystemTime;
 use walkdir::WalkDir;
 
 use crate::discover::ProjectTarget;
+use crate::level_a::normalize_path;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FingerprintSummary {
@@ -113,6 +114,14 @@ pub fn clean_fine_with_hashes(
             reclaimed_bytes: 0,
             unsupported_fingerprint_data: false,
         });
+    }
+
+    // With `target-dir = "."`, `doc` and `deps` are the project's own directories.
+    if normalize_path(target.project_path.clone()).starts_with(normalize_path(target_dir.clone())) {
+        anyhow::bail!(
+            "refusing fine clean: target directory contains the project itself: {}",
+            target_dir.display()
+        );
     }
 
     let mut files_to_remove: HashSet<PathBuf> = HashSet::new();
