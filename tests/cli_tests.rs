@@ -1374,6 +1374,46 @@ fn cli_registry_scans_the_root_whatever_its_name() {
     let _ = fs::remove_dir_all(&parent);
 }
 
+/// When `cargo metadata` rejects a manifest, the target directory is only guessed. An
+/// override from either source must still protect it.
+#[test]
+fn cli_never_coarse_cleans_an_overridden_target_of_a_broken_manifest() {
+    isolate_env();
+    for (name, config, env_target) in [
+        ("broken_env", None, Some("elsewhere")),
+        (
+            "broken_config",
+            Some("[build]\ntarget-dir = \"elsewhere\"\n"),
+            None,
+        ),
+    ] {
+        let project = create_temp_parent(name);
+        create_crate(&project, "broken", config);
+        fs::write(project.join("Cargo.toml"), "[package\n").unwrap();
+        fs::create_dir_all(project.join("target")).unwrap();
+        fs::write(project.join("target/artifact"), "artifact").unwrap();
+
+        let mut command = cargo_broom_command();
+        if let Some(dir) = env_target {
+            command.env("CARGO_TARGET_DIR", project.join(dir));
+        }
+        let output = command
+            .args(["--yes", "--keep-days", "0"])
+            .arg(&project)
+            .output()
+            .unwrap();
+
+        assert!(output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("target directory override"),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(project.join("target/artifact").exists(), "{name}");
+        let _ = fs::remove_dir_all(&project);
+    }
+}
+
 /// Regression test: with `target-dir = "."` the project directory is the target directory,
 /// and `--clean-doc` removed the project's own `doc/`.
 #[test]
