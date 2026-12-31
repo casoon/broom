@@ -23,11 +23,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Registry:** referenced crates with a hyphen in their build metadata, such as
   `toml-1.1.2+spec-1.1.0`, are no longer removed. The suggested command repeats `--hidden`,
   `--skip` and `--ignore`.
+- **Registry:** cleanup stops with an error when the root cannot be scanned, holds no
+  `Cargo.lock`, or one cannot be read or parsed, instead of removing the crates as
+  unreferenced. A mistyped or wrong path no longer empties the registry.
+- **Registry:** symlinked `Cargo.lock` files are now evaluated, and the root is scanned even if
+  its name matches `--skip` or `--ignore`.
 - **Reports:** `rerun_command` repeats `--config`, `--no-*` flags and an explicit default
   `--keep-days`, so it no longer cleans more than the dry run showed when a configuration file
   sets other values.
 - **Safety:** targets with a running build are now actually skipped. The lock was looked up in `target/` instead of
-  the profile directories, so a target could be cleaned while Cargo was building in it.
+  the profile directories, so a target could be cleaned while Cargo was building in it. Symlinked
+  profile directories are checked as well.
+- **Safety:** selective cleanup refuses a target directory that contains the project itself. With
+  `target-dir = "."`, `--clean-doc` removed the project's own `doc/` directory.
+
+### Security
+
+- **Dependencies:** `serde_json` 1.0.158 resolves RUSTSEC-2026-0649, RUSTSEC-2026-0650 and
+  RUSTSEC-2026-0659. cargo-broom does not use the affected features.
 
 ## [0.2.3] - 2026-12-21
 

@@ -1,6 +1,4 @@
-use broom::commands::{
-    Command, DoctorArgs, InspectArgs, RegistryArgs, SubcommandOptions, ToolchainsArgs,
-};
+use broom::commands::{Command, DoctorArgs, InspectArgs, SubcommandOptions, ToolchainsArgs};
 use broom::discover::{DiscoverOptions, discover_targets};
 use broom::level_a::{LevelAOptions, clean_coarse, should_clean_coarse};
 use broom::level_b::{LevelBOptions, clean_fine};
@@ -73,6 +71,18 @@ version = "1.0.200"
 fn cargo_broom_command() -> ProcessCommand {
     let mut command = ProcessCommand::new(env!("CARGO_BIN_EXE_cargo-broom"));
     command.env_remove("CARGO_TARGET_DIR");
+    command
+}
+
+/// `cargo broom registry` on a temporary Cargo home. `HOME` points there as well, so that
+/// a broken `CARGO_HOME` lookup cannot reach the real registry.
+fn registry_command(cargo_home: &std::path::Path) -> ProcessCommand {
+    let mut command = cargo_broom_command();
+    command
+        .env("CARGO_HOME", cargo_home)
+        .env("HOME", cargo_home)
+        .env("USERPROFILE", cargo_home)
+        .arg("registry");
     command
 }
 
@@ -314,25 +324,14 @@ fn test_command_registry_and_toolchains() {
     let ws = create_temp_workspace("reg_tc");
     let discover = DiscoverOptions::default();
 
-    let mut out_reg = Vec::new();
-    let reg_cmd = Command::Registry(RegistryArgs {
-        path: Some(ws.clone()),
-    });
-    reg_cmd
-        .run(
-            SubcommandOptions {
-                default_root: None,
-                discover: &discover,
-                output_format: OutputFormat::Tty,
-                color_mode: ColorMode::Never,
-                dry_run: true,
-                auto_confirm: false,
-                details: false,
-            },
-            &mut out_reg,
-        )
+    let cargo_home = ws.join("cargo-home");
+    fs::create_dir_all(cargo_home.join("registry")).unwrap();
+    let reg_output = registry_command(&cargo_home)
+        .arg(&ws)
+        .arg("--dry-run")
+        .output()
         .unwrap();
-    let reg_output = String::from_utf8(out_reg).unwrap();
+    let reg_output = String::from_utf8(reg_output.stdout).unwrap();
     assert!(reg_output.contains("cargo-broom Registry Sweep"));
 
     let mut out_tc = Vec::new();
@@ -572,20 +571,13 @@ fn cli_registry_refuses_unconfirmed_cleanup() {
     fs::create_dir_all(crate_file.parent().unwrap()).unwrap();
     fs::write(&crate_file, "crate archive").unwrap();
 
-    let output = cargo_broom_command()
-        .env("CARGO_HOME", &cargo_home)
-        .args(["registry"])
-        .arg(&ws)
-        .output()
-        .unwrap();
+    let output = registry_command(&cargo_home).arg(&ws).output().unwrap();
 
     assert!(!output.status.success());
     assert!(crate_file.exists());
     assert!(String::from_utf8_lossy(&output.stderr).contains("without --dry-run or --yes"));
 
-    let dry_run = cargo_broom_command()
-        .env("CARGO_HOME", &cargo_home)
-        .args(["registry"])
+    let dry_run = registry_command(&cargo_home)
         .arg(&ws)
         .arg("--dry-run")
         .output()
@@ -593,9 +585,7 @@ fn cli_registry_refuses_unconfirmed_cleanup() {
     assert!(dry_run.status.success());
     assert!(crate_file.exists());
 
-    let confirmed = cargo_broom_command()
-        .env("CARGO_HOME", &cargo_home)
-        .args(["registry"])
+    let confirmed = registry_command(&cargo_home)
         .arg(&ws)
         .arg("--yes")
         .output()
@@ -1171,10 +1161,10 @@ fn cli_registry_next_step_includes_root_path() {
 
     let scan_root = parent.join("projects");
     fs::create_dir_all(&scan_root).unwrap();
+    fs::write(scan_root.join("Cargo.lock"), "version = 4\n").unwrap();
 
-    let output = cargo_broom_command()
-        .env("CARGO_HOME", &cargo_home)
-        .args(["registry", "--dry-run", "--color", "never"])
+    let output = registry_command(&cargo_home)
+        .args(["--dry-run", "--color", "never"])
         .arg(&scan_root)
         .output()
         .unwrap();
@@ -1219,9 +1209,16 @@ fn cli_registry_cleans_unreferenced_cache_and_src_only() {
     )
     .unwrap();
 
-    let output = cargo_broom_command()
-        .env("CARGO_HOME", &cargo_home)
-        .args(["registry", "-y", "--format", "json"])
+    let dry_run = registry_command(&cargo_home)
+        .args(["--dry-run", "--format", "json"])
+        .arg(&scan_root)
+        .output()
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&dry_run.stdout).unwrap();
+    assert_eq!(json["total_reclaimable_bytes"], 18);
+
+    let output = registry_command(&cargo_home)
+        .args(["-y", "--format", "json"])
         .arg(&scan_root)
         .output()
         .unwrap();
@@ -1240,6 +1237,272 @@ fn cli_registry_cleans_unreferenced_cache_and_src_only() {
     assert!(!cache_dir.join("unused-pkg-2.0.0.crate").exists());
     assert!(!src_dir.join("unused-pkg-2.0.0").exists());
 
+    let _ = fs::remove_dir_all(&parent);
+}
+
+/// A Cargo home whose registry holds `used-pkg` 1.0.0 as an archive and as extracted sources.
+fn registry_with_used_pkg(parent: &std::path::Path) -> (PathBuf, PathBuf, PathBuf) {
+    let cargo_home = parent.join("cargo-home");
+    let archive = cargo_home.join("registry/cache/index.crates.io-test/used-pkg-1.0.0.crate");
+    let sources = cargo_home.join("registry/src/index.crates.io-test/used-pkg-1.0.0");
+    fs::create_dir_all(archive.parent().unwrap()).unwrap();
+    fs::create_dir_all(&sources).unwrap();
+    fs::write(&archive, b"archive").unwrap();
+    fs::write(sources.join("lib.rs"), b"sources").unwrap();
+    (cargo_home, archive, sources)
+}
+
+/// Regression test: with a mistyped root no `Cargo.lock` was found, so every crate counted
+/// as unreferenced and the whole registry was removed.
+#[test]
+fn cli_registry_refuses_a_root_it_cannot_scan() {
+    isolate_env();
+    let parent = create_temp_parent("reg_missing_root");
+    let (cargo_home, archive, sources) = registry_with_used_pkg(&parent);
+
+    let output = registry_command(&cargo_home)
+        .arg("-y")
+        .arg(parent.join("typo"))
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot scan"));
+    assert!(archive.exists());
+    assert!(sources.exists());
+
+    let _ = fs::remove_dir_all(&parent);
+}
+
+/// Without any `Cargo.lock` every crate would count as unreferenced, so nothing is removed,
+/// whether there is none or `--skip` leaves out the only one.
+#[test]
+fn cli_registry_refuses_a_root_without_a_lockfile() {
+    isolate_env();
+    let parent = create_temp_parent("reg_no_lock");
+    let (cargo_home, archive, sources) = registry_with_used_pkg(&parent);
+    let root = parent.join("projects");
+    fs::create_dir_all(root.join("only")).unwrap();
+
+    let refuses = |args: &[&str]| {
+        let output = registry_command(&cargo_home)
+            .args(args)
+            .arg(&root)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("no Cargo.lock found"),
+            "{args:?}"
+        );
+        assert!(archive.exists(), "{args:?}");
+        assert!(sources.exists(), "{args:?}");
+    };
+    refuses(&["-y"]);
+    refuses(&["--dry-run"]);
+
+    fs::write(root.join("only/Cargo.lock"), "version = 4\n").unwrap();
+    refuses(&["-y", "--skip", "only"]);
+
+    let _ = fs::remove_dir_all(&parent);
+}
+
+/// Regression test: a `Cargo.lock` with conflict markers was ignored, so the crates it
+/// refers to were removed.
+#[test]
+fn cli_registry_refuses_an_unparseable_lockfile_unless_skipped() {
+    isolate_env();
+    let parent = create_temp_parent("reg_broken_lock");
+    let (cargo_home, archive, sources) = registry_with_used_pkg(&parent);
+    let project = parent.join("projects/conflicted");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(parent.join("projects/Cargo.lock"), "version = 4\n").unwrap();
+    fs::write(
+        project.join("Cargo.lock"),
+        "<<<<<<< HEAD\n[[package]]\nname = \"used-pkg\"\nversion = \"1.0.0\"\n=======\n",
+    )
+    .unwrap();
+
+    let refused = registry_command(&cargo_home)
+        .arg("-y")
+        .arg(parent.join("projects"))
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("conflicted"));
+    assert!(archive.exists());
+    assert!(sources.exists());
+
+    let skipped = registry_command(&cargo_home)
+        .args(["-y", "--skip", "conflicted"])
+        .arg(parent.join("projects"))
+        .output()
+        .unwrap();
+    assert!(skipped.status.success());
+    assert!(!archive.exists());
+
+    let _ = fs::remove_dir_all(&parent);
+}
+
+/// Regression test: a symlinked `Cargo.lock` was ignored, so the crates it refers to were
+/// removed.
+#[cfg(unix)]
+#[test]
+fn cli_registry_keeps_crates_of_a_symlinked_lockfile() {
+    isolate_env();
+    let parent = create_temp_parent("reg_symlinked_lock");
+    let (cargo_home, archive, sources) = registry_with_used_pkg(&parent);
+    let project = parent.join("projects/linked");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(
+        parent.join("shared.lock"),
+        "[[package]]\nname = \"used-pkg\"\nversion = \"1.0.0\"\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(parent.join("shared.lock"), project.join("Cargo.lock")).unwrap();
+
+    let output = registry_command(&cargo_home)
+        .arg("-y")
+        .arg(parent.join("projects"))
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(archive.exists());
+    assert!(sources.exists());
+
+    let _ = fs::remove_dir_all(&parent);
+}
+
+/// Regression test: a skip pattern or a `target` directory name that matched the scanned root
+/// itself left no `Cargo.lock` to scan, so every crate was removed.
+#[test]
+fn cli_registry_scans_the_root_whatever_its_name() {
+    isolate_env();
+    let parent = create_temp_parent("reg_root_name");
+    let (cargo_home, archive, sources) = registry_with_used_pkg(&parent);
+
+    for name in ["code", "target"] {
+        let root = parent.join(name);
+        fs::create_dir_all(root.join("target/package")).unwrap();
+        fs::write(
+            root.join("Cargo.lock"),
+            "[[package]]\nname = \"used-pkg\"\nversion = \"1.0.0\"\n",
+        )
+        .unwrap();
+        // Build output below the root is not scanned.
+        fs::write(root.join("target/package/Cargo.lock"), "not a lockfile").unwrap();
+
+        let output = registry_command(&cargo_home)
+            .args(["-y", "--skip", "code"])
+            .arg(&root)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(archive.exists(), "{name}");
+        assert!(sources.exists(), "{name}");
+    }
+
+    let _ = fs::remove_dir_all(&parent);
+}
+
+/// When `cargo metadata` rejects a manifest, the target directory is only guessed. An
+/// override from either source must still protect it.
+#[test]
+fn cli_never_coarse_cleans_an_overridden_target_of_a_broken_manifest() {
+    isolate_env();
+    for (name, config, env_target) in [
+        ("broken_env", None, Some("elsewhere")),
+        (
+            "broken_config",
+            Some("[build]\ntarget-dir = \"elsewhere\"\n"),
+            None,
+        ),
+    ] {
+        let project = create_temp_parent(name);
+        create_crate(&project, "broken", config);
+        fs::write(project.join("Cargo.toml"), "[package\n").unwrap();
+        fs::create_dir_all(project.join("target")).unwrap();
+        fs::write(project.join("target/artifact"), "artifact").unwrap();
+
+        let mut command = cargo_broom_command();
+        if let Some(dir) = env_target {
+            command.env("CARGO_TARGET_DIR", project.join(dir));
+        }
+        let output = command
+            .args(["--yes", "--keep-days", "0"])
+            .arg(&project)
+            .output()
+            .unwrap();
+
+        assert!(output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("target directory override"),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(project.join("target/artifact").exists(), "{name}");
+        let _ = fs::remove_dir_all(&project);
+    }
+}
+
+/// Regression test: with `target-dir = "."` the project directory is the target directory,
+/// and `--clean-doc` removed the project's own `doc/`.
+#[test]
+fn cli_never_cleans_a_target_that_contains_the_project() {
+    isolate_env();
+    let project = create_temp_parent("target_is_project");
+    create_crate(&project, "in-place", Some("[build]\ntarget-dir = \".\"\n"));
+    fs::create_dir_all(project.join("doc")).unwrap();
+    fs::write(project.join("doc/guide.md"), "handwritten").unwrap();
+
+    let output = cargo_broom_command()
+        .args(["--yes", "--clean-doc"])
+        .arg(&project)
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("contains the project itself"),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(project.join("doc/guide.md").exists());
+
+    let _ = fs::remove_dir_all(&project);
+}
+
+/// Regression test: the lock of a running build was not found when `target/debug` is a
+/// symlink, while fine cleaning followed it and removed files under the build.
+#[cfg(unix)]
+#[test]
+fn cli_skips_a_running_build_in_a_symlinked_profile() {
+    isolate_env();
+    let parent = create_temp_parent("symlinked_profile");
+    let project = parent.join("project");
+    create_crate(&project, "linked-profile", None);
+    let profile = parent.join("ramdisk/debug");
+    fs::create_dir_all(profile.join("incremental")).unwrap();
+    fs::write(profile.join("incremental/cache.bin"), b"cache").unwrap();
+    fs::create_dir_all(project.join("target")).unwrap();
+    std::os::unix::fs::symlink(&profile, project.join("target/debug")).unwrap();
+    let build = fs::File::create(profile.join(".cargo-lock")).unwrap();
+    build.lock().unwrap();
+
+    let output = cargo_broom_command()
+        .args(["--yes", "--fine-only", "--clean-incremental"])
+        .arg(&project)
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    assert!(profile.join("incremental/cache.bin").exists());
+
+    build.unlock().unwrap();
     let _ = fs::remove_dir_all(&parent);
 }
 

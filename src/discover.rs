@@ -417,10 +417,14 @@ pub fn compute_directory_stats(dir: &Path) -> (u64, SystemTime) {
 ///
 /// No lock file present means no cargo process has ever built here (or it predates
 /// locking), which is not itself a sign of an active build, so that case returns false.
+///
+/// Symlinked profile directories (`target/debug` on a RAM disk, for example) are followed,
+/// because fine cleaning follows them too.
 pub fn is_build_running(target_dir: &Path) -> bool {
     WalkDir::new(target_dir)
         .min_depth(1)
         .max_depth(2)
+        .follow_links(true)
         .into_iter()
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_dir())
@@ -464,6 +468,42 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn should_enter_entry_leaves_out_hidden_skipped_and_ignored_paths() {
+        let root = unique_dir("enter_entry").join(".root");
+        for dir in [".hidden", "kept", "by-name", "group/by-path"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        let entered = |options: &DiscoverOptions| {
+            let mut names: Vec<String> = WalkDir::new(&root)
+                .into_iter()
+                .filter_entry(|e| should_enter_entry(e, options))
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+
+        let patterns = vec!["by-name".to_string(), "group/by-path".to_string()];
+        let skip = DiscoverOptions {
+            skip_patterns: patterns.clone(),
+            ..Default::default()
+        };
+        let ignore = DiscoverOptions {
+            ignore_patterns: patterns,
+            ..Default::default()
+        };
+        // The root counts even when it is hidden itself.
+        assert_eq!(entered(&skip), [".root", "group", "kept"]);
+        assert_eq!(entered(&ignore), [".root", "group", "kept"]);
+
+        let hidden = DiscoverOptions {
+            hidden: true,
+            ..skip
+        };
+        assert_eq!(entered(&hidden), [".hidden", ".root", "group", "kept"]);
     }
 
     fn set_mtime(path: &Path, days_ago: u64) {

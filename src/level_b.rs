@@ -10,6 +10,7 @@ use std::time::SystemTime;
 use walkdir::WalkDir;
 
 use crate::discover::ProjectTarget;
+use crate::level_a::normalize_path;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FingerprintSummary {
@@ -113,6 +114,14 @@ pub fn clean_fine_with_hashes(
             reclaimed_bytes: 0,
             unsupported_fingerprint_data: false,
         });
+    }
+
+    // With `target-dir = "."`, `doc` and `deps` are the project's own directories.
+    if normalize_path(target.project_path.clone()).starts_with(normalize_path(target_dir.clone())) {
+        anyhow::bail!(
+            "refusing fine clean: target directory contains the project itself: {}",
+            target_dir.display()
+        );
     }
 
     let mut files_to_remove: HashSet<PathBuf> = HashSet::new();
@@ -1069,6 +1078,184 @@ mod tests {
             "libfoo-aa12345678bb.rlib",
             "12345678"
         ));
+    }
+
+    #[test]
+    fn name_parsing_survives_non_ascii_names() {
+        assert_eq!(
+            split_crate_hash("größe-1111111111111111"),
+            Some(("größe", "1111111111111111"))
+        );
+        assert_eq!(split_crate_hash("a-€1111111111111111"), None);
+        assert_eq!(split_crate_hash("größe"), None);
+        assert!(artifact_matches_hash("größe-ß-12345678.rlib", "12345678"));
+        assert!(!artifact_matches_hash("größe-€", "12345678"));
+    }
+
+    #[test]
+    fn clean_fine_keeps_the_newest_duplicate_even_when_all_are_old() {
+        let root = unique_dir("old_duplicates");
+        let target_dir = root.join("target");
+        let older = make_fingerprint(
+            &target_dir,
+            "mycrate",
+            "1111111111111111",
+            days_ago(60),
+            DEFAULT_RUSTC_HASH,
+        );
+        let newest = make_fingerprint(
+            &target_dir,
+            "mycrate",
+            "2222222222222222",
+            days_ago(30),
+            DEFAULT_RUSTC_HASH,
+        );
+
+        let options = LevelBOptions {
+            experimental_fingerprints: true,
+            ..Default::default()
+        };
+        clean_fine(&make_project_target(&root), &options, false).unwrap();
+
+        assert!(!older.exists());
+        assert!(newest.exists());
+    }
+
+    #[test]
+    fn clean_fine_dry_run_and_real_run_report_the_same() {
+        let root = unique_dir("same_report");
+        let target_dir = root.join("target");
+        for (name, hash) in [("one", "1111111111111111"), ("two", "2222222222222222")] {
+            make_fingerprint(&target_dir, name, hash, days_ago(30), DEFAULT_RUSTC_HASH);
+        }
+        let target = make_project_target(&root);
+        let options = LevelBOptions {
+            experimental_fingerprints: true,
+            ..Default::default()
+        };
+
+        let planned = clean_fine(&target, &options, true).unwrap();
+        let before = compute_path_bytes(&target_dir);
+        let done = clean_fine(&target, &options, false).unwrap();
+
+        // Fingerprint directory, deps file and build directory of both crates.
+        assert_eq!(planned.removed_files_count, 6);
+        assert_eq!(done.removed_files_count, 6);
+        assert_eq!(planned.reclaimed_bytes, done.reclaimed_bytes);
+        assert_eq!(
+            done.reclaimed_bytes,
+            before - compute_path_bytes(&target_dir)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tests_only_removes_old_test_binaries_and_nothing_else() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = unique_dir("tests_only");
+        let deps = root.join("target/debug/deps");
+        fs::create_dir_all(deps.join("old_dir-1111111111111111")).unwrap();
+        let make = |name: &str, mode: u32, age: u64| {
+            let path = deps.join(name);
+            fs::write(&path, b"content").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            set_mtime(&path, days_ago(age));
+            path
+        };
+        let stale = make("old_test-1111111111111111", 0o755, 30);
+        let kept = [
+            make("new_test-1111111111111111", 0o755, 1),
+            make("not_executable-1111111111111111", 0o644, 30),
+            make("libdep-1111111111111111.rlib", 0o755, 30),
+            make("nohash", 0o755, 30),
+        ];
+        set_mtime(&deps.join("old_dir-1111111111111111"), days_ago(30));
+
+        let options = LevelBOptions {
+            tests_only: true,
+            ..Default::default()
+        };
+        clean_fine(&make_project_target(&root), &options, false).unwrap();
+
+        assert!(!stale.exists());
+        for path in kept {
+            assert!(path.exists(), "{}", path.display());
+        }
+        assert!(deps.join("old_dir-1111111111111111").exists());
+    }
+
+    #[test]
+    fn find_profile_dirs_recognises_each_marker_and_cross_targets() {
+        let target_dir = unique_dir("profiles");
+        for dir in [
+            "debug/.fingerprint",
+            "release/deps",
+            "bench/incremental",
+            "x86_64-unknown-linux-gnu/release/deps",
+            "doc/static.files",
+        ] {
+            fs::create_dir_all(target_dir.join(dir)).unwrap();
+        }
+
+        let mut found = find_profile_dirs(&target_dir);
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                "bench",
+                "debug",
+                "release",
+                "x86_64-unknown-linux-gnu/release"
+            ]
+            .map(|dir| target_dir.join(dir))
+        );
+    }
+
+    #[test]
+    fn compute_dir_mtime_is_the_newest_of_directory_and_files() {
+        let dir = unique_dir("dir_mtime");
+        let (old, new) = (days_ago(30), days_ago(2));
+        fs::write(dir.join("old"), b"").unwrap();
+        fs::write(dir.join("new"), b"").unwrap();
+        set_mtime(&dir.join("old"), old);
+        set_mtime(&dir.join("new"), new);
+        set_mtime(&dir, old);
+        assert!(compute_dir_mtime(&dir) > days_ago(3));
+
+        set_mtime(&dir.join("new"), old);
+        set_mtime(&dir, new);
+        assert!(compute_dir_mtime(&dir) > days_ago(3));
+    }
+
+    #[test]
+    fn hash_rustc_version_hashes_the_version_output() {
+        let output = Command::new("rustc").arg("-vV").output().unwrap();
+        let version = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            hash_rustc_version(None).unwrap(),
+            [hash_u64(&version), hash_u64_old(&version)]
+        );
+    }
+
+    /// Fingerprints of every installed toolchain count as in use, not just those of the
+    /// default one. Without `rustup` there is nothing to check.
+    #[test]
+    fn installed_keeps_every_rustup_toolchain() {
+        let Ok(output) = Command::new("rustup").args(["toolchain", "list"]).output() else {
+            return;
+        };
+        let listed = String::from_utf8(output.stdout).unwrap();
+        let options = LevelBOptions {
+            installed: true,
+            ..Default::default()
+        };
+        let kept = resolve_toolchain_rustc_hashes(&options).unwrap().unwrap();
+        for name in listed.lines().filter_map(|l| l.split_whitespace().next()) {
+            for hash in hash_rustc_version(Some(name)).unwrap() {
+                assert!(kept.contains(&hash), "{name}");
+            }
+        }
     }
 
     #[test]
